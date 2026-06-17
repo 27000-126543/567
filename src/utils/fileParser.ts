@@ -28,6 +28,7 @@ export interface FileParseResult<T> {
   data?: T
   errors: string[]
   warnings: string[]
+  missingFields: string[]
   fileName: string
   fileSize: number
   fileType: string
@@ -87,6 +88,7 @@ function createEmptyResult<T>(file: File): FileParseResult<T> {
     success: false,
     errors: [],
     warnings: [],
+    missingFields: [],
     fileName: file.name,
     fileSize: file.size,
     fileType: getFileExtension(file.name) || 'unknown',
@@ -232,6 +234,21 @@ export async function parseCrystallizerFile(
     result.errors.push(...validation.errors)
     result.warnings.push(...validation.warnings)
 
+    const missingFields: string[] = []
+    if (params.volume === undefined) {
+      missingFields.push('体积(volume/crystallizerVolume)')
+    }
+    if (params.coolingRate === undefined) {
+      missingFields.push('冷却速率(coolingRate/冷却速率)')
+    }
+    if (params.stirSpeed === undefined) {
+      missingFields.push('搅拌转速(stirSpeed/stirringRate)')
+    }
+    result.missingFields = missingFields
+    for (const field of missingFields) {
+      result.errors.push(`缺少必需字段: ${field}`)
+    }
+
     const hasAnyField = Object.values(params).some(v => v !== undefined)
     if (!hasAnyField) {
       result.warnings.push('未识别到任何参数字段，请检查字段名称是否正确')
@@ -368,6 +385,11 @@ export async function parseSolutionFile(
     const validation = validateSolutionComposition(composition)
     result.errors.push(...validation.errors)
     result.warnings.push(...validation.warnings)
+
+    if (composition.components.length === 0) {
+      result.missingFields = ['溶液组分(components/composition)']
+      result.errors.push('缺少必需数据: 溶液组分(components/composition)未找到')
+    }
 
     if (composition.components.length > 0 && composition.totalConcentration === undefined) {
       const total = composition.components.reduce((sum, c) => sum + (isNaN(c.concentration) ? 0 : c.concentration), 0)
@@ -544,6 +566,11 @@ export async function parseTemperatureFile(
     const validation = validateTemperatureCurve(curve)
     result.errors.push(...validation.errors)
     result.warnings.push(...validation.warnings)
+
+    if (curve.points.length < 2) {
+      result.missingFields = ['温度曲线(points/temperatureCurve)']
+      result.errors.push('缺少必需数据: 温度曲线(points/temperatureCurve)至少需要2个数据点')
+    }
 
     curve = calculateTemperatureStats(curve)
 

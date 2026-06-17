@@ -153,6 +153,46 @@ export interface ScaleUpPushRecord {
   batchSize: string
   targetLine: string
   note: string
+  resultVersionId?: string
+  parameterPackage?: ScaleUpParameterPackage
+}
+
+export interface ScaleUpParameterPackage {
+  targetBatchSize: string
+  coolingProgram: Array<{ time: number; temp: number }>
+  stirringStrategy: string
+  riskSummary: string
+  crystallizerVolume: number
+  seedAmount: number
+  supersaturation: number
+}
+
+export interface ReviewSnapshot {
+  id: string
+  taskId: string
+  warningId: string | null
+  warningType: string | null
+  operatorId: string
+  operatorName: string
+  reason: string
+  beforeParams: { coolingRate: number; stirSpeed: number }
+  afterParams: { coolingRate: number; stirSpeed: number }
+  beforeResult: SimulationResult | null
+  afterResult: SimulationResult | null
+  createdAt: string
+}
+
+export type ReportVersionTrigger = 'initial_simulation' | 'review_simulation' | 'approval_release'
+
+export interface ReportVersion {
+  id: string
+  taskId: string
+  version: number
+  trigger: ReportVersionTrigger
+  resultId: string
+  generatedAt: string
+  generatedBy: string
+  fileName: string
 }
 
 export interface DailyStats {

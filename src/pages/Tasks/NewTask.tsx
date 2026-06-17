@@ -33,6 +33,7 @@ interface UploadedFileInfo {
   parsed: boolean
   errors: string[]
   warnings: string[]
+  missingFields: string[]
   keyFields: Record<string, string | number>
 }
 
@@ -48,6 +49,7 @@ const createEmptyFileInfo = (): UploadedFileInfo => ({
   parsed: false,
   errors: [],
   warnings: [],
+  missingFields: [],
   keyFields: {},
 })
 
@@ -124,6 +126,7 @@ export default function NewTask() {
       parsed: false,
       errors: [],
       warnings: [],
+      missingFields: [],
       keyFields: {},
     }
     setCrystallizerFile(info)
@@ -145,10 +148,11 @@ export default function NewTask() {
       parsed: result.success,
       errors: result.errors,
       warnings: result.warnings,
+      missingFields: result.missingFields,
       keyFields,
     })
 
-    if (result.success && result.data) {
+    if (result.success && result.errors.length === 0 && result.missingFields.length === 0 && result.data) {
       setFormData((prev) => ({
         ...prev,
         crystallizerVolume: result.data?.volume ?? prev.crystallizerVolume,
@@ -168,6 +172,7 @@ export default function NewTask() {
       parsed: false,
       errors: [],
       warnings: [],
+      missingFields: [],
       keyFields: {},
     }
     setSolutionFile(info)
@@ -196,10 +201,11 @@ export default function NewTask() {
       parsed: result.success,
       errors: result.errors,
       warnings: result.warnings,
+      missingFields: result.missingFields,
       keyFields,
     })
 
-    if (result.success && result.data) {
+    if (result.success && result.errors.length === 0 && result.missingFields.length === 0 && result.data) {
       const composition: Record<string, number> = {}
       result.data.components.forEach((c) => {
         composition[c.name] = c.concentration
@@ -222,6 +228,7 @@ export default function NewTask() {
       parsed: false,
       errors: [],
       warnings: [],
+      missingFields: [],
       keyFields: {},
     }
     setTemperatureFile(info)
@@ -242,10 +249,11 @@ export default function NewTask() {
       parsed: result.success,
       errors: result.errors,
       warnings: result.warnings,
+      missingFields: result.missingFields,
       keyFields,
     })
 
-    if (result.success && result.data && result.data.points.length > 0) {
+    if (result.success && result.errors.length === 0 && result.missingFields.length === 0 && result.data && result.data.points.length > 0) {
       setFormData((prev) => ({
         ...prev,
         temperatureCurve: result.data?.points ?? prev.temperatureCurve,
@@ -285,9 +293,9 @@ export default function NewTask() {
 
   const hasFileParseErrors = (): boolean => {
     return (
-      (crystallizerFile.uploaded && crystallizerFile.errors.length > 0) ||
-      (solutionFile.uploaded && solutionFile.errors.length > 0) ||
-      (temperatureFile.uploaded && temperatureFile.errors.length > 0)
+      (crystallizerFile.uploaded && (crystallizerFile.errors.length > 0 || crystallizerFile.missingFields.length > 0)) ||
+      (solutionFile.uploaded && (solutionFile.errors.length > 0 || solutionFile.missingFields.length > 0)) ||
+      (temperatureFile.uploaded && (temperatureFile.errors.length > 0 || temperatureFile.missingFields.length > 0))
     )
   }
 
@@ -689,6 +697,82 @@ export default function NewTask() {
           </div>
         </div>
 
+        {(crystallizerFile.uploaded || solutionFile.uploaded || temperatureFile.uploaded) && (
+          <div>
+            <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-primary)' }}>
+              文件字段校验
+            </p>
+            <div className="space-y-2">
+              {crystallizerFile.uploaded && (
+                <div
+                  className="flex items-center gap-3 px-4 py-3 rounded-lg"
+                  style={{ backgroundColor: 'var(--bg-secondary)' }}
+                >
+                  {crystallizerFile.missingFields.length > 0 ? (
+                    <>
+                      <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
+                      <span className="text-sm" style={{ color: 'var(--accent-red)' }}>
+                        结晶器参数文件 缺少字段: {crystallizerFile.missingFields.join(', ')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
+                      <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                        结晶器参数文件 必需字段完整
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+              {solutionFile.uploaded && (
+                <div
+                  className="flex items-center gap-3 px-4 py-3 rounded-lg"
+                  style={{ backgroundColor: 'var(--bg-secondary)' }}
+                >
+                  {solutionFile.missingFields.length > 0 ? (
+                    <>
+                      <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
+                      <span className="text-sm" style={{ color: 'var(--accent-red)' }}>
+                        溶液组成文件 缺少字段: {solutionFile.missingFields.join(', ')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
+                      <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                        溶液组成文件 必需字段完整
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+              {temperatureFile.uploaded && (
+                <div
+                  className="flex items-center gap-3 px-4 py-3 rounded-lg"
+                  style={{ backgroundColor: 'var(--bg-secondary)' }}
+                >
+                  {temperatureFile.missingFields.length > 0 ? (
+                    <>
+                      <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
+                      <span className="text-sm" style={{ color: 'var(--accent-red)' }}>
+                        温度曲线文件 缺少字段: {temperatureFile.missingFields.join(', ')}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
+                      <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                        温度曲线文件 必需字段完整
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {fileErrors.length > 0 && (
           <div>
             <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-primary)' }}>
@@ -754,6 +838,13 @@ export default function NewTask() {
               {hasFileParseErrors() && (
                 <li className="text-xs" style={{ color: 'var(--accent-red)' }}>
                   • 文件解析存在错误
+                </li>
+              )}
+              {((crystallizerFile.uploaded && crystallizerFile.missingFields.length > 0) ||
+                (solutionFile.uploaded && solutionFile.missingFields.length > 0) ||
+                (temperatureFile.uploaded && temperatureFile.missingFields.length > 0)) && (
+                <li className="text-xs" style={{ color: 'var(--accent-red)' }}>
+                  • 上传文件缺少必需字段
                 </li>
               )}
             </ul>

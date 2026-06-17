@@ -11,6 +11,8 @@ import type {
   Formula,
   Recommendation,
   ScaleUpPushRecord,
+  ReviewSnapshot,
+  ReportVersion,
 } from '@/types'
 
 class CrystallizationDB extends Dexie {
@@ -25,9 +27,23 @@ class CrystallizationDB extends Dexie {
   formulas!: Table<Formula>
   recommendations!: Table<Recommendation>
   scaleUpRecords!: Table<ScaleUpPushRecord>
+  reviewSnapshots!: Table<ReviewSnapshot>
+  reportVersions!: Table<ReportVersion>
 
   constructor() {
     super('CrystallizationDB')
+    this.version(1).stores({
+      users: 'id, name, role, email',
+      tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
+      parameters: 'id, taskId',
+      monitoring: 'id, taskId, timestamp',
+      results: 'id, taskId',
+      warnings: 'id, taskId, type, severity, status, triggeredAt',
+      adjustments: 'id, taskId, operatorId, adjustedAt',
+      approvals: 'id, taskId, approverId, level, result',
+      formulas: 'id, name, isPaused',
+      recommendations: 'id, formulaId, score',
+    })
     this.version(2).stores({
       users: 'id, name, role, email',
       tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
@@ -40,6 +56,21 @@ class CrystallizationDB extends Dexie {
       formulas: 'id, name, isPaused',
       recommendations: 'id, formulaId, score',
       scaleUpRecords: 'id, taskId, pushedAt, status',
+    })
+    this.version(3).stores({
+      users: 'id, name, role, email',
+      tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
+      parameters: 'id, taskId',
+      monitoring: 'id, taskId, timestamp',
+      results: 'id, taskId',
+      warnings: 'id, taskId, type, severity, status, triggeredAt',
+      adjustments: 'id, taskId, operatorId, adjustedAt',
+      approvals: 'id, taskId, approverId, level, result',
+      formulas: 'id, name, isPaused',
+      recommendations: 'id, formulaId, score',
+      scaleUpRecords: 'id, taskId, pushedAt, status',
+      reviewSnapshots: 'id, taskId, warningId, createdAt',
+      reportVersions: 'id, taskId, version, trigger, generatedAt',
     })
   }
 }

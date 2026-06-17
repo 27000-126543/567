@@ -4,8 +4,8 @@ import { useCrystalStore } from '@/stores'
 import EChartsWrapper from '@/components/common/EChartsWrapper'
 import * as echarts from 'echarts'
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, WARNING_TYPE_LABELS } from '@/types'
-import type { TaskStatus, ScaleUpPushRecord } from '@/types'
-import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw, FileText, UploadCloud } from 'lucide-react'
+import type { TaskStatus, ScaleUpPushRecord, ReviewSnapshot, ReportVersion, ReportVersionTrigger, ScaleUpParameterPackage } from '@/types'
+import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw, FileText, UploadCloud, GitBranch, Download, ChevronDown, ChevronUp, Layers, Package } from 'lucide-react'
 
 const STATUS_FLOW: TaskStatus[] = [
   'pending_validation',
@@ -48,6 +48,18 @@ function paramLabel(key: string): string {
   return map[key] || key
 }
 
+const REPORT_TRIGGER_LABELS: Record<string, string> = {
+  initial_simulation: '初始模拟',
+  review_simulation: '复核模拟',
+  approval_release: '审批放行',
+}
+
+const REPORT_TRIGGER_COLORS: Record<string, string> = {
+  initial_simulation: 'var(--accent-blue)',
+  review_simulation: 'var(--accent-amber)',
+  approval_release: 'var(--accent-green)',
+}
+
 export default function TaskDetail() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
@@ -55,6 +67,7 @@ export default function TaskDetail() {
     currentTask, currentParams, currentMonitoring, currentResult, currentWarnings,
     currentAdjustments, currentApprovals, loadTask, adjustParameters, runSimulation,
     submitForApproval, approveTask, currentUser, scaleUpRecords, loadScaleUpRecords,
+    reviewSnapshots, reportVersions, loadReportVersions,
   } = useCrystalStore()
 
   const [coolingRate, setCoolingRate] = useState(currentParams?.coolingRate ?? 0)
@@ -64,12 +77,20 @@ export default function TaskDetail() {
   const [isSimulating, setIsSimulating] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isHighlighted, setIsHighlighted] = useState(false)
+  const [expandedSnapshot, setExpandedSnapshot] = useState<string | null>(null)
+  const [showReportVersions, setShowReportVersions] = useState(false)
   const adjustSectionRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (id) {
       loadTask(id)
       loadScaleUpRecords()
+    }
+  }, [id])
+
+  useEffect(() => {
+    if (id) {
+      loadReportVersions(id)
     }
   }, [id])
 
@@ -621,6 +642,145 @@ export default function TaskDetail() {
                 </div>
               </div>
             )}
+
+{reviewSnapshots.length > 0 && (
+  <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--border-color)' }}>
+    <h4 className="text-xs font-medium mb-3 flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+      <GitBranch className="w-3.5 h-3.5" />
+      复核快照
+    </h4>
+    <div className="space-y-3">
+      {reviewSnapshots.slice().reverse().map((snapshot) => {
+        const isExpanded = expandedSnapshot === snapshot.id
+        return (
+          <div
+            key={snapshot.id}
+            className="rounded-lg border"
+            style={{ background: 'var(--bg-tertiary)', borderColor: isExpanded ? 'var(--accent-blue)' : 'var(--border-color)' }}
+          >
+            <div
+              className="flex items-center justify-between p-3 cursor-pointer"
+              onClick={() => setExpandedSnapshot(isExpanded ? null : snapshot.id)}
+            >
+              <div className="flex items-center gap-2">
+                <GitBranch className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} />
+                <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                  复核 #{reviewSnapshots.indexOf(snapshot) + 1}
+                </span>
+                {snapshot.warningType && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-xs"
+                    style={{ background: 'rgba(245,158,11,0.15)', color: 'var(--accent-amber)' }}
+                  >
+                    {WARNING_TYPE_LABELS[snapshot.warningType as keyof typeof WARNING_TYPE_LABELS] || snapshot.warningType}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {snapshot.operatorName} · {formatTime(snapshot.createdAt)}
+                </span>
+                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> : <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />}
+              </div>
+            </div>
+            {isExpanded && (
+              <div className="px-3 pb-3 space-y-3">
+                <div className="text-xs space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span style={{ color: 'var(--text-secondary)' }}>调整原因:</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{snapshot.reason}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span style={{ color: 'var(--text-secondary)' }}>操作人:</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{snapshot.operatorName}</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-2.5 rounded-lg" style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.15)' }}>
+                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--accent-red)' }}>调整前</p>
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>降温速率</span>
+                        <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.beforeParams.coolingRate.toFixed(2)} °C/h</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>搅拌转速</span>
+                        <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.beforeParams.stirSpeed.toFixed(0)} rpm</span>
+                      </div>
+                      {snapshot.beforeResult && (
+                        <>
+                          <div className="flex justify-between">
+                            <span style={{ color: 'var(--text-secondary)' }}>收率</span>
+                            <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.beforeResult.yieldReport.actualYield.toFixed(1)}%</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span style={{ color: 'var(--text-secondary)' }}>纯度</span>
+                            <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.beforeResult.crystalFormPurity.toFixed(1)}%</span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-lg" style={{ background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.15)' }}>
+                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--accent-green)' }}>调整后</p>
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>降温速率</span>
+                        <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.afterParams.coolingRate.toFixed(2)} °C/h</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span style={{ color: 'var(--text-secondary)' }}>搅拌转速</span>
+                        <span className="font-mono" style={{ color: 'var(--text-primary)' }}>{snapshot.afterParams.stirSpeed.toFixed(0)} rpm</span>
+                      </div>
+                      {snapshot.afterResult && (
+                        <>
+                          <div className="flex justify-between">
+                            <span style={{ color: 'var(--text-secondary)' }}>收率</span>
+                            <span className="font-mono" style={{ color: snapshot.afterResult.yieldReport.actualYield > (snapshot.beforeResult?.yieldReport.actualYield ?? 0) ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                              {snapshot.afterResult.yieldReport.actualYield.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span style={{ color: 'var(--text-secondary)' }}>纯度</span>
+                            <span className="font-mono" style={{ color: snapshot.afterResult.crystalFormPurity > (snapshot.beforeResult?.crystalFormPurity ?? 0) ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                              {snapshot.afterResult.crystalFormPurity.toFixed(1)}%
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {snapshot.beforeResult && snapshot.afterResult && (
+                  <div>
+                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>粒度分布对比</p>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        { label: '调整前', dist: snapshot.beforeResult.sizeDistribution, color: 'var(--accent-red)' },
+                        { label: '调整后', dist: snapshot.afterResult.sizeDistribution, color: 'var(--accent-green)' },
+                      ].map(({ label, dist, color }) => (
+                        <div key={label} className="space-y-1">
+                          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{label}</p>
+                          <div className="flex items-end gap-px h-10">
+                            {dist.slice(0, 10).map((d, i) => {
+                              const maxF = Math.max(...dist.map(x => x.frequency))
+                              const h = (d.frequency / maxF) * 100
+                              return <div key={i} className="flex-1 rounded-t-sm" style={{ height: `${h}%`, backgroundColor: color, opacity: 0.7 }} />
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  </div>
+)}
           </div>
 
           {isApprovalState && currentApprovals.length > 0 && (
@@ -697,6 +857,57 @@ export default function TaskDetail() {
             </div>
           )}
 
+{reportVersions.length > 0 && (
+  <div className="rounded-xl p-4 border" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+    <div
+      className="flex items-center justify-between cursor-pointer"
+      onClick={() => setShowReportVersions(!showReportVersions)}
+    >
+      <h3 className="text-sm font-semibold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+        <Layers className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} />
+        报告版本 ({reportVersions.length})
+      </h3>
+      {showReportVersions ? <ChevronUp className="w-4 h-4" style={{ color: 'var(--text-secondary)' }} /> : <ChevronDown className="w-4 h-4" style={{ color: 'var(--text-secondary)' }} />}
+    </div>
+    {showReportVersions && (
+      <div className="mt-3 space-y-2">
+        {reportVersions.map((rv) => (
+          <div
+            key={rv.id}
+            className="flex items-center justify-between p-3 rounded-lg border"
+            style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)' }}
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold"
+                style={{ background: `color-mix(in srgb, ${REPORT_TRIGGER_COLORS[rv.trigger] || 'var(--accent-blue)'} 15%, transparent)`, color: REPORT_TRIGGER_COLORS[rv.trigger] || 'var(--accent-blue)' }}
+              >
+                V{rv.version}
+              </div>
+              <div>
+                <p className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {rv.fileName}
+                </p>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {rv.generatedBy} · {formatTime(rv.generatedAt)}
+                </p>
+              </div>
+            </div>
+            <Link
+              to={`/tasks/${id}/results`}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium"
+              style={{ background: 'var(--bg-secondary)', color: 'var(--accent-blue)', border: '1px solid var(--border-color)' }}
+            >
+              <Download className="w-3.5 h-3.5" />
+              下载
+            </Link>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+)}
+
           {currentTask.status === 'approved' && (
             <div className="rounded-xl p-4 border" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
               <h3 className="text-sm font-semibold mb-4 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
@@ -753,6 +964,58 @@ export default function TaskDetail() {
                           <span style={{ color: 'var(--text-primary)' }}>{record.targetLine}</span>
                         </div>
                       </div>
+                      {record.parameterPackage && (
+  <div className="mt-3 pt-3 border-t space-y-2" style={{ borderColor: 'var(--border-color)' }}>
+    <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+      <Package className="w-3.5 h-3.5 inline mr-1" />
+      推送参数包
+    </p>
+    <div className="grid grid-cols-2 gap-2 text-xs">
+      <div>
+        <span style={{ color: 'var(--text-secondary)' }}>目标批量：</span>
+        <span style={{ color: 'var(--text-primary)' }}>{record.parameterPackage.targetBatchSize}</span>
+      </div>
+      <div>
+        <span style={{ color: 'var(--text-secondary)' }}>结晶器体积：</span>
+        <span style={{ color: 'var(--text-primary)' }}>{record.parameterPackage.crystallizerVolume.toFixed(1)} L</span>
+      </div>
+      <div>
+        <span style={{ color: 'var(--text-secondary)' }}>晶种添加量：</span>
+        <span style={{ color: 'var(--text-primary)' }}>{record.parameterPackage.seedAmount.toFixed(2)} %</span>
+      </div>
+      <div>
+        <span style={{ color: 'var(--text-secondary)' }}>过饱和度：</span>
+        <span style={{ color: 'var(--text-primary)' }}>{record.parameterPackage.supersaturation.toFixed(2)}</span>
+      </div>
+    </div>
+    <div className="text-xs">
+      <span style={{ color: 'var(--text-secondary)' }}>搅拌策略：</span>
+      <span style={{ color: 'var(--text-primary)' }}>{record.parameterPackage.stirringStrategy}</span>
+    </div>
+    <div className="text-xs">
+      <span style={{ color: 'var(--text-secondary)' }}>推荐降温程序：</span>
+      <div className="flex gap-1 flex-wrap mt-1">
+        {record.parameterPackage.coolingProgram.map((pt, i) => (
+          <span key={i} className="px-1.5 py-0.5 rounded text-xs font-mono" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)' }}>
+            {pt.time}min: {pt.temp}°C
+          </span>
+        ))}
+      </div>
+    </div>
+    <div className="text-xs">
+      <span style={{ color: 'var(--text-secondary)' }}>风险摘要：</span>
+      <span style={{ color: record.parameterPackage.riskSummary.includes('无活跃预警') ? 'var(--accent-green)' : 'var(--accent-amber)' }}>
+        {record.parameterPackage.riskSummary}
+      </span>
+    </div>
+  </div>
+)}
+{record.resultVersionId && (
+  <div className="mt-2 text-xs">
+    <span style={{ color: 'var(--text-secondary)' }}>推送结果版本：</span>
+    <span style={{ color: 'var(--accent-blue)' }}>{record.resultVersionId.slice(0, 8)}...</span>
+  </div>
+)}
                       {record.note && (
                         <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
                           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
