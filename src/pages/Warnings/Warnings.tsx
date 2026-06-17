@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
-import { AlertTriangle, AlertCircle, Info, CheckCircle, Eye, Check, Filter } from 'lucide-react'
+import { AlertTriangle, AlertCircle, Info, CheckCircle, Eye, Check, Filter, Settings } from 'lucide-react'
 import { WARNING_TYPE_LABELS, WARNING_SEVERITY_COLORS } from '@/types'
 import type { WarningSeverity, WarningType } from '@/types'
 
@@ -28,8 +28,14 @@ export default function Warnings() {
   const [filterSeverity, setFilterSeverity] = useState<WarningSeverity | ''>('')
   const [filterType, setFilterType] = useState<WarningType | ''>('')
   const [filterStatus, setFilterStatus] = useState<'active' | 'acknowledged' | 'resolved' | ''>('')
+  const navigate = useNavigate()
 
   const activeCount = warnings.filter((w) => w.status === 'active').length
+
+  const handleAdjustFromWarning = async (warningId: string, taskId: string) => {
+    await acknowledgeWarning(warningId)
+    navigate(`/tasks/${taskId}?focus=adjust`)
+  }
 
   const filtered = warnings.filter((w) => {
     if (filterSeverity && w.severity !== filterSeverity) return false
@@ -234,6 +240,14 @@ export default function Warnings() {
                         确认
                       </button>
                       <button
+                        onClick={() => handleAdjustFromWarning(warning.id, warning.taskId)}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:opacity-80"
+                        style={{ backgroundColor: 'var(--accent-blue)' }}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                        去调整
+                      </button>
+                      <button
                         onClick={() => resolveWarning(warning.id)}
                         className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:opacity-80"
                         style={{ backgroundColor: 'var(--accent-green)' }}
@@ -244,14 +258,24 @@ export default function Warnings() {
                     </>
                   )}
                   {warning.status === 'acknowledged' && (
-                    <button
-                      onClick={() => resolveWarning(warning.id)}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:opacity-80"
-                      style={{ backgroundColor: 'var(--accent-green)' }}
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      已解决
-                    </button>
+                    <>
+                      <Link
+                        to={`/tasks/${warning.taskId}?focus=adjust`}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:opacity-80"
+                        style={{ backgroundColor: 'var(--accent-blue)' }}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                        参数调整
+                      </Link>
+                      <button
+                        onClick={() => resolveWarning(warning.id)}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:opacity-80"
+                        style={{ backgroundColor: 'var(--accent-green)' }}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        已解决
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

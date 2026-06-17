@@ -1,8 +1,17 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
-import { Upload, CheckCircle, XCircle, ArrowRight } from 'lucide-react'
+import { Upload, FileText, AlertCircle, CheckCircle, XCircle, ArrowRight } from 'lucide-react'
 import { validateParameters } from '@/engine'
+import {
+  parseCrystallizerFile,
+  parseSolutionFile,
+  parseTemperatureFile,
+  type FileParseResult,
+  type ParsedCrystallizerParams,
+  type ParsedSolutionComposition,
+  type ParsedTemperatureCurve,
+} from '@/utils/fileParser'
 
 interface FormData {
   name: string
@@ -16,9 +25,37 @@ interface FormData {
   supersaturation: number
 }
 
+interface UploadedFileInfo {
+  name: string
+  size: number
+  type: string
+  uploaded: boolean
+  parsed: boolean
+  errors: string[]
+  warnings: string[]
+  keyFields: Record<string, string | number>
+}
+
 const STEPS = ['基本信息', '参数输入', '文件上传', '校验结果', '确认提交']
 
 const DEFAULT_FORMULA_ID = ''
+
+const createEmptyFileInfo = (): UploadedFileInfo => ({
+  name: '',
+  size: 0,
+  type: '',
+  uploaded: false,
+  parsed: false,
+  errors: [],
+  warnings: [],
+  keyFields: {},
+})
+
+const formatFileSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 export default function NewTask() {
   const navigate = useNavigate()
@@ -26,6 +63,18 @@ export default function NewTask() {
   const [currentStep, setCurrentStep] = useState(1)
   const [validationErrors, setValidationErrors] = useState<Array<{ field: string; message: string; suggestedRange: [number, number] }>>([])
   const [validationPassed, setValidationPassed] = useState(false)
+
+  const [crystallizerFile, setCrystallizerFile] = useState<UploadedFileInfo>(createEmptyFileInfo())
+  const [solutionFile, setSolutionFile] = useState<UploadedFileInfo>(createEmptyFileInfo())
+  const [temperatureFile, setTemperatureFile] = useState<UploadedFileInfo>(createEmptyFileInfo())
+
+  const [crystallizerDragOver, setCrystallizerDragOver] = useState(false)
+  const [solutionDragOver, setSolutionDragOver] = useState(false)
+  const [temperatureDragOver, setTemperatureDragOver] = useState(false)
+
+  const crystallizerInputRef = useRef<HTMLInputElement>(null)
+  const solutionInputRef = useRef<HTMLInputElement>(null)
+  const temperatureInputRef = useRef<HTMLInputElement>(null)
 
   const [formData, setFormData] = useState<FormData>({
     name: '',
@@ -64,6 +113,182 @@ export default function NewTask() {
     })
     setValidationErrors(result.errors)
     setValidationPassed(result.passed)
+  }
+
+  const handleCrystallizerFile = async (file: File) => {
+    const info: UploadedFileInfo = {
+      name: file.name,
+      size: file.size,
+      type: file.type || file.name.split('.').pop() || '',
+      uploaded: true,
+      parsed: false,
+      errors: [],
+      warnings: [],
+      keyFields: {},
+    }
+    setCrystallizerFile(info)
+
+    const result: FileParseResult<ParsedCrystallizerParams> = await parseCrystallizerFile(file)
+
+    const keyFields: Record<string, string | number> = {}
+    if (result.data) {
+      if (result.data.volume !== undefined) keyFields['结晶器体积'] = `${result.data.volume} L`
+      if (result.data.coolingRate !== undefined) keyFields['降温速率'] = `${result.data.coolingRate} °C/min`
+      if (result.data.stirSpeed !== undefined) keyFields['搅拌转速'] = `${result.data.stirSpeed} rpm`
+      if (result.data.seedAmount !== undefined) keyFields['晶种添加量'] = `${result.data.seedAmount} %`
+      if (result.data.material) keyFields['材质'] = result.data.material
+      if (result.data.jacketType) keyFields['夹套类型'] = result.data.jacketType
+    }
+
+    setCrystallizerFile({
+      ...info,
+      parsed: result.success,
+      errors: result.errors,
+      warnings: result.warnings,
+      keyFields,
+    })
+
+    if (result.success && result.data) {
+      setFormData((prev) => ({
+        ...prev,
+        crystallizerVolume: result.data?.volume ?? prev.crystallizerVolume,
+        coolingRate: result.data?.coolingRate ?? prev.coolingRate,
+        stirSpeed: result.data?.stirSpeed ?? prev.stirSpeed,
+        seedAmount: result.data?.seedAmount ?? prev.seedAmount,
+      }))
+    }
+  }
+
+  const handleSolutionFile = async (file: File) => {
+    const info: UploadedFileInfo = {
+      name: file.name,
+      size: file.size,
+      type: file.type || file.name.split('.').pop() || '',
+      uploaded: true,
+      parsed: false,
+      errors: [],
+      warnings: [],
+      keyFields: {},
+    }
+    setSolutionFile(info)
+
+    const result: FileParseResult<ParsedSolutionComposition> = await parseSolutionFile(file)
+
+    const keyFields: Record<string, string | number> = {}
+    if (result.data) {
+      if (result.data.components.length > 0) {
+        keyFields['组分数量'] = result.data.components.length
+        const topComponents = result.data.components.slice(0, 3)
+        topComponents.forEach((c, i) => {
+          keyFields[`组分${i + 1}`] = `${c.name}: ${c.concentration}%`
+        })
+      }
+      if (result.data.totalConcentration !== undefined) {
+        keyFields['总浓度'] = `${result.data.totalConcentration.toFixed(2)}%`
+      }
+      if (result.data.supersaturation !== undefined) {
+        keyFields['过饱和度'] = result.data.supersaturation
+      }
+    }
+
+    setSolutionFile({
+      ...info,
+      parsed: result.success,
+      errors: result.errors,
+      warnings: result.warnings,
+      keyFields,
+    })
+
+    if (result.success && result.data) {
+      const composition: Record<string, number> = {}
+      result.data.components.forEach((c) => {
+        composition[c.name] = c.concentration
+      })
+
+      setFormData((prev) => ({
+        ...prev,
+        solutionComposition: Object.keys(composition).length > 0 ? composition : prev.solutionComposition,
+        supersaturation: result.data?.supersaturation ?? prev.supersaturation,
+      }))
+    }
+  }
+
+  const handleTemperatureFile = async (file: File) => {
+    const info: UploadedFileInfo = {
+      name: file.name,
+      size: file.size,
+      type: file.type || file.name.split('.').pop() || '',
+      uploaded: true,
+      parsed: false,
+      errors: [],
+      warnings: [],
+      keyFields: {},
+    }
+    setTemperatureFile(info)
+
+    const result: FileParseResult<ParsedTemperatureCurve> = await parseTemperatureFile(file)
+
+    const keyFields: Record<string, string | number> = {}
+    if (result.data) {
+      keyFields['数据点数'] = result.data.points.length
+      if (result.data.startTemp !== undefined) keyFields['起始温度'] = `${result.data.startTemp} °C`
+      if (result.data.endTemp !== undefined) keyFields['结束温度'] = `${result.data.endTemp} °C`
+      if (result.data.duration !== undefined) keyFields['总时长'] = `${result.data.duration} min`
+      if (result.data.coolingRate !== undefined) keyFields['平均降温速率'] = `${result.data.coolingRate.toFixed(3)} °C/min`
+    }
+
+    setTemperatureFile({
+      ...info,
+      parsed: result.success,
+      errors: result.errors,
+      warnings: result.warnings,
+      keyFields,
+    })
+
+    if (result.success && result.data && result.data.points.length > 0) {
+      setFormData((prev) => ({
+        ...prev,
+        temperatureCurve: result.data?.points ?? prev.temperatureCurve,
+      }))
+    }
+  }
+
+  const handleDragOver = (e: React.DragEvent, setter: (v: boolean) => void) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setter(true)
+  }
+
+  const handleDragLeave = (e: React.DragEvent, setter: (v: boolean) => void) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setter(false)
+  }
+
+  const handleDrop = (e: React.DragEvent, setter: (v: boolean) => void, handler: (file: File) => void) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setter(false)
+    const files = e.dataTransfer.files
+    if (files.length > 0) {
+      handler(files[0])
+    }
+  }
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>, handler: (file: File) => void) => {
+    const files = e.target.files
+    if (files && files.length > 0) {
+      handler(files[0])
+    }
+    e.target.value = ''
+  }
+
+  const hasFileParseErrors = (): boolean => {
+    return (
+      (crystallizerFile.uploaded && crystallizerFile.errors.length > 0) ||
+      (solutionFile.uploaded && solutionFile.errors.length > 0) ||
+      (temperatureFile.uploaded && temperatureFile.errors.length > 0)
+    )
   }
 
   const nextStep = () => {
@@ -109,8 +334,129 @@ export default function NewTask() {
     if (currentStep === 1) return formData.name.trim() !== '' && formData.formulaId !== ''
     if (currentStep === 2) return true
     if (currentStep === 3) return true
-    if (currentStep === 4) return validationPassed
+    if (currentStep === 4) return validationPassed && !hasFileParseErrors()
     return true
+  }
+
+  const renderUploadZone = (
+    fileInfo: UploadedFileInfo,
+    dragOver: boolean,
+    inputRef: React.RefObject<HTMLInputElement>,
+    onFileSelect: (file: File) => void,
+    onDragOver: (e: React.DragEvent) => void,
+    onDragLeave: (e: React.DragEvent) => void,
+    onDrop: (e: React.DragEvent) => void,
+    label: string,
+    desc: string,
+  ) => {
+    return (
+      <div
+        onClick={() => inputRef.current?.click()}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+        className="flex flex-col py-6 px-4 rounded-xl cursor-pointer transition-all"
+        style={{
+          border: dragOver ? '2px solid var(--accent-blue)' : fileInfo.uploaded ? '2px solid var(--border-color)' : '2px dashed var(--border-color)',
+          backgroundColor: dragOver ? 'rgba(59, 130, 246, 0.1)' : 'var(--bg-secondary)',
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".json,.csv"
+          onChange={(e) => handleFileInputChange(e, onFileSelect)}
+          className="hidden"
+        />
+        {!fileInfo.uploaded ? (
+          <div className="flex flex-col items-center justify-center">
+            <Upload size={24} style={{ color: 'var(--text-secondary)' }} />
+            <p className="mt-2 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+              {label}
+            </p>
+            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {desc}
+            </p>
+            <p className="mt-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              拖拽文件到此处或点击上传
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0"
+                style={{ backgroundColor: 'var(--bg-tertiary)' }}
+              >
+                <FileText size={20} style={{ color: 'var(--accent-blue)' }} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                  {fileInfo.name}
+                </p>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  {formatFileSize(fileInfo.size)}
+                </p>
+              </div>
+              <div className="flex-shrink-0">
+                {fileInfo.parsed ? (
+                  <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
+                ) : (
+                  <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
+                )}
+              </div>
+            </div>
+
+            {Object.keys(fileInfo.keyFields).length > 0 && (
+              <div
+                className="grid grid-cols-2 gap-2 pt-3 border-t"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                {Object.entries(fileInfo.keyFields).map(([key, value]) => (
+                  <div key={key} className="space-y-0.5">
+                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {key}
+                    </p>
+                    <p className="text-sm font-medium font-mono" style={{ color: 'var(--text-primary)' }}>
+                      {String(value)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {fileInfo.errors.length > 0 && (
+              <div className="space-y-1 pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                {fileInfo.errors.map((error, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <AlertCircle size={14} className="flex-shrink-0 mt-0.5" style={{ color: 'var(--accent-red)' }} />
+                    <p className="text-xs" style={{ color: 'var(--accent-red)' }}>
+                      {error}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {fileInfo.warnings.length > 0 && (
+              <div
+                className="space-y-1 pt-3 border-t"
+                style={{ borderColor: 'var(--border-color)' }}
+              >
+                {fileInfo.warnings.map((warning, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <AlertCircle size={14} className="flex-shrink-0 mt-0.5" style={{ color: '#f59e0b' }} />
+                    <p className="text-xs" style={{ color: '#f59e0b' }}>
+                      {warning}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )
   }
 
   const renderStepIndicator = () => (
@@ -232,35 +578,44 @@ export default function NewTask() {
   }
 
   const renderStep3 = () => {
-    const uploadItems = [
-      { label: '结晶器参数', desc: '上传结晶器几何参数与配置文件' },
-      { label: '溶液组成', desc: '上传溶液各组分的浓度与比例数据' },
-      { label: '温度曲线', desc: '上传降温程序的温度-时间曲线数据' },
-    ]
-
     return (
       <div className="space-y-4">
-        {uploadItems.map((item) => (
-          <div
-            key={item.label}
-            className="flex flex-col items-center justify-center py-8 rounded-xl cursor-pointer transition-colors"
-            style={{
-              border: '2px dashed var(--border-color)',
-              backgroundColor: 'var(--bg-secondary)',
-            }}
-          >
-            <Upload size={24} style={{ color: 'var(--text-secondary)' }} />
-            <p className="mt-2 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-              {item.label}
-            </p>
-            <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {item.desc}
-            </p>
-            <p className="mt-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-              拖拽文件到此处或点击上传
-            </p>
-          </div>
-        ))}
+        {renderUploadZone(
+          crystallizerFile,
+          crystallizerDragOver,
+          crystallizerInputRef,
+          handleCrystallizerFile,
+          (e) => handleDragOver(e, setCrystallizerDragOver),
+          (e) => handleDragLeave(e, setCrystallizerDragOver),
+          (e) => handleDrop(e, setCrystallizerDragOver, handleCrystallizerFile),
+          '结晶器参数',
+          '上传结晶器几何参数与配置文件',
+        )}
+        {renderUploadZone(
+          solutionFile,
+          solutionDragOver,
+          solutionInputRef,
+          handleSolutionFile,
+          (e) => handleDragOver(e, setSolutionDragOver),
+          (e) => handleDragLeave(e, setSolutionDragOver),
+          (e) => handleDrop(e, setSolutionDragOver, handleSolutionFile),
+          '溶液组成',
+          '上传溶液各组分的浓度与比例数据',
+        )}
+        {renderUploadZone(
+          temperatureFile,
+          temperatureDragOver,
+          temperatureInputRef,
+          handleTemperatureFile,
+          (e) => handleDragOver(e, setTemperatureDragOver),
+          (e) => handleDragLeave(e, setTemperatureDragOver),
+          (e) => handleDrop(e, setTemperatureDragOver, handleTemperatureFile),
+          '温度曲线',
+          '上传降温程序的温度-时间曲线数据',
+        )}
+        <p className="text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+          支持 .json 和 .csv 格式文件，文件上传为可选操作
+        </p>
       </div>
     )
   }
@@ -274,44 +629,150 @@ export default function NewTask() {
       { field: 'supersaturation', label: '过饱和度' },
     ]
 
+    const fileErrors: Array<{ category: string; errors: string[]; warnings: string[] }> = []
+    if (crystallizerFile.uploaded && (crystallizerFile.errors.length > 0 || crystallizerFile.warnings.length > 0)) {
+      fileErrors.push({
+        category: '结晶器参数文件',
+        errors: crystallizerFile.errors,
+        warnings: crystallizerFile.warnings,
+      })
+    }
+    if (solutionFile.uploaded && (solutionFile.errors.length > 0 || solutionFile.warnings.length > 0)) {
+      fileErrors.push({
+        category: '溶液组成文件',
+        errors: solutionFile.errors,
+        warnings: solutionFile.warnings,
+      })
+    }
+    if (temperatureFile.uploaded && (temperatureFile.errors.length > 0 || temperatureFile.warnings.length > 0)) {
+      fileErrors.push({
+        category: '温度曲线文件',
+        errors: temperatureFile.errors,
+        warnings: temperatureFile.warnings,
+      })
+    }
+
+    const allPassed = validationPassed && !hasFileParseErrors()
+
     return (
-      <div className="space-y-3">
-        {checks.map(({ field, label }) => {
-          const error = validationErrors.find((e) => e.field === field)
-          const passed = !error
-          return (
-            <div
-              key={field}
-              className="flex items-center gap-3 px-4 py-3 rounded-lg"
-              style={{ backgroundColor: 'var(--bg-secondary)' }}
-            >
-              {passed ? (
-                <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
-              ) : (
-                <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
-              )}
-              <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                {label}
-              </span>
-              {error && (
-                <span className="text-xs" style={{ color: 'var(--accent-red)' }}>
-                  {error.message}
-                </span>
-              )}
+      <div className="space-y-4">
+        <div>
+          <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-primary)' }}>
+            参数校验
+          </p>
+          <div className="space-y-2">
+            {checks.map(({ field, label }) => {
+              const error = validationErrors.find((e) => e.field === field)
+              const passed = !error
+              return (
+                <div
+                  key={field}
+                  className="flex items-center gap-3 px-4 py-3 rounded-lg"
+                  style={{ backgroundColor: 'var(--bg-secondary)' }}
+                >
+                  {passed ? (
+                    <CheckCircle size={18} style={{ color: 'var(--accent-green)' }} />
+                  ) : (
+                    <XCircle size={18} style={{ color: 'var(--accent-red)' }} />
+                  )}
+                  <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {label}
+                  </span>
+                  {error && (
+                    <span className="text-xs ml-auto" style={{ color: 'var(--accent-red)' }}>
+                      {error.message}
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        {fileErrors.length > 0 && (
+          <div>
+            <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-primary)' }}>
+              文件解析
+            </p>
+            <div className="space-y-3">
+              {fileErrors.map(({ category, errors, warnings }) => (
+                <div
+                  key={category}
+                  className="px-4 py-3 rounded-lg"
+                  style={{ backgroundColor: 'var(--bg-secondary)' }}
+                >
+                  <p className="text-sm font-medium mb-2" style={{ color: 'var(--text-primary)' }}>
+                    {category}
+                  </p>
+                  {errors.length > 0 && (
+                    <div className="space-y-1">
+                      {errors.map((error, idx) => (
+                        <div key={`err-${idx}`} className="flex items-start gap-2">
+                          <XCircle size={14} className="flex-shrink-0 mt-0.5" style={{ color: 'var(--accent-red)' }} />
+                          <p className="text-xs" style={{ color: 'var(--accent-red)' }}>
+                            {error}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {warnings.length > 0 && (
+                    <div className="space-y-1 mt-2">
+                      {warnings.map((warning, idx) => (
+                        <div key={`warn-${idx}`} className="flex items-start gap-2">
+                          <AlertCircle size={14} className="flex-shrink-0 mt-0.5" style={{ color: '#f59e0b' }} />
+                          <p className="text-xs" style={{ color: '#f59e0b' }}>
+                            {warning}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
-          )
-        })}
-        {validationErrors.length > 0 && (
-          <div className="mt-4 px-4 py-3 rounded-lg" style={{ backgroundColor: 'rgba(239,68,68,0.1)', border: '1px solid var(--accent-red)' }}>
+          </div>
+        )}
+
+        {!allPassed && (
+          <div
+            className="mt-2 px-4 py-3 rounded-lg"
+            style={{
+              backgroundColor: 'rgba(239,68,68,0.1)',
+              border: '1px solid var(--accent-red)',
+            }}
+          >
             <p className="text-sm font-medium" style={{ color: 'var(--accent-red)' }}>
-              共 {validationErrors.length} 项参数校验未通过，请返回修改后重新校验
+              校验未通过，请检查以下问题：
+            </p>
+            <ul className="mt-2 space-y-1">
+              {validationErrors.length > 0 && (
+                <li className="text-xs" style={{ color: 'var(--accent-red)' }}>
+                  • {validationErrors.length} 项参数校验未通过
+                </li>
+              )}
+              {hasFileParseErrors() && (
+                <li className="text-xs" style={{ color: 'var(--accent-red)' }}>
+                  • 文件解析存在错误
+                </li>
+              )}
+            </ul>
+            <p className="text-xs mt-2" style={{ color: 'var(--text-secondary)' }}>
+              请返回修改后重新校验
             </p>
           </div>
         )}
-        {validationPassed && (
-          <div className="mt-4 px-4 py-3 rounded-lg" style={{ backgroundColor: 'rgba(16,185,129,0.1)', border: '1px solid var(--accent-green)' }}>
+
+        {allPassed && (
+          <div
+            className="mt-2 px-4 py-3 rounded-lg"
+            style={{
+              backgroundColor: 'rgba(16,185,129,0.1)',
+              border: '1px solid var(--accent-green)',
+            }}
+          >
             <p className="text-sm font-medium" style={{ color: 'var(--accent-green)' }}>
-              所有参数校验通过，可以进行下一步
+              所有校验通过，可以进行下一步
             </p>
           </div>
         )}

@@ -12,6 +12,7 @@ import type {
   User,
   TaskStatus,
   DailyStats,
+  ScaleUpPushRecord,
 } from '@/types'
 import { db } from '@/db'
 import {
@@ -38,6 +39,7 @@ interface CrystallizationState {
   recommendations: Recommendation[]
   dailyStats: DailyStats[]
   pendingApprovals: Approval[]
+  scaleUpRecords: ScaleUpPushRecord[]
 
   setCurrentUser: (user: User) => void
   loadTasks: () => Promise<void>
@@ -56,6 +58,8 @@ interface CrystallizationState {
   loadPendingApprovals: () => Promise<void>
   loadDailyStats: () => Promise<void>
   checkAndTriggerWarnings: (taskId: string) => Promise<void>
+  loadScaleUpRecords: () => Promise<void>
+  pushToScaleUp: (taskId: string, batchSize: string, targetLine: string, note: string) => Promise<void>
 }
 
 function generateId(): string {
@@ -77,8 +81,12 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
   recommendations: [],
   dailyStats: [],
   pendingApprovals: [],
+  scaleUpRecords: [],
 
-  setCurrentUser: (user) => set({ currentUser: user }),
+  setCurrentUser: (user) => {
+    set({ currentUser: user })
+    get().loadPendingApprovals()
+  },
 
   loadTasks: async () => {
     const tasks = await db.tasks.orderBy('createdAt').reverse().toArray()
@@ -336,6 +344,23 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
         currentTask: state.currentTask?.id === approval.taskId ? { ...state.currentTask, status: 'approved', updatedAt: now } : state.currentTask,
         currentApprovals: state.currentApprovals.map((a) => (a.id === approvalId ? { ...a, result, comment, approvedAt: now } : a)),
       }))
+
+      if (result === 'approved') {
+        const user = get().currentUser
+        const pushRecord: ScaleUpPushRecord = {
+          id: generateId(),
+          taskId: approval.taskId,
+          taskName: task.name,
+          pushedAt: now,
+          pushedBy: user.name,
+          status: 'pushed',
+          batchSize: '标准批次',
+          targetLine: '生产一线',
+          note: comment || '经理审批通过，自动推送至放大生产',
+        }
+        await db.scaleUpRecords.add(pushRecord)
+        await get().loadScaleUpRecords()
+      }
     }
 
     await get().loadPendingApprovals()
@@ -386,6 +411,34 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
     }
 
     set({ pendingApprovals: pending })
+  },
+
+  loadScaleUpRecords: async () => {
+    const records = await db.scaleUpRecords.orderBy('pushedAt').reverse().toArray()
+    set({ scaleUpRecords: records })
+  },
+
+  pushToScaleUp: async (taskId, batchSize, targetLine, note) => {
+    const task = await db.tasks.get(taskId)
+    if (!task) return
+
+    const user = get().currentUser
+    const now = new Date().toISOString()
+
+    const pushRecord: ScaleUpPushRecord = {
+      id: generateId(),
+      taskId,
+      taskName: task.name,
+      pushedAt: now,
+      pushedBy: user.name,
+      status: 'pushed',
+      batchSize,
+      targetLine,
+      note,
+    }
+
+    await db.scaleUpRecords.add(pushRecord)
+    await get().loadScaleUpRecords()
   },
 
   loadDailyStats: async () => {

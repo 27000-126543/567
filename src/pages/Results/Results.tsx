@@ -1,13 +1,18 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
 import EChartsWrapper from '@/components/common/EChartsWrapper'
 import * as echarts from 'echarts'
-import { Download, FileText, BarChart3, TrendingUp, PieChart } from 'lucide-react'
+import { Download, FileText, BarChart3, TrendingUp, PieChart, Loader2 } from 'lucide-react'
+import { generateReportPDF, downloadPDF } from '@/utils/pdfReport'
+import type { ReportData } from '@/utils/pdfReport'
 
 export default function Results() {
   const { id } = useParams<{ id: string }>()
-  const { currentTask, currentResult, loadTask } = useCrystalStore()
+  const { currentTask, currentResult, currentWarnings, currentParams, loadTask } = useCrystalStore()
+  const [generatingPdf, setGeneratingPdf] = useState(false)
+  const sizeChartRef = useRef<HTMLDivElement>(null)
+  const evolutionChartRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (id) loadTask(id)
@@ -125,8 +130,110 @@ export default function Results() {
     return 'var(--accent-red)'
   }
 
-  const handleGeneratePdf = () => {
-    alert('报告生成中...')
+  const getDominantForm = (purityByForm: Record<string, number>): string => {
+    const forms = [
+      { key: 'alpha', label: 'α型' },
+      { key: 'beta', label: 'β型' },
+      { key: 'gamma', label: 'γ型' },
+    ]
+    let dominant = forms[0]
+    let maxPurity = purityByForm[forms[0].key] ?? 0
+    for (const form of forms) {
+      const val = purityByForm[form.key] ?? 0
+      if (val > maxPurity) {
+        maxPurity = val
+        dominant = form
+      }
+    }
+    return dominant.label
+  }
+
+  const formatDate = (dateStr: string): string => {
+    try {
+      const date = new Date(dateStr)
+      return date.toLocaleDateString('zh-CN', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    } catch {
+      return dateStr
+    }
+  }
+
+  const handleGeneratePdf = async () => {
+    if (!currentTask || !currentResult) return
+
+    setGeneratingPdf(true)
+    try {
+      const parameters = currentParams
+        ? {
+            crystallizerVolume: currentParams.crystallizerVolume,
+            coolingRate: currentParams.coolingRate,
+            stirSpeed: currentParams.stirSpeed,
+            seedAmount: currentParams.seedAmount,
+          }
+        : {
+            crystallizerVolume: 100,
+            coolingRate: 0.5,
+            stirSpeed: 300,
+            seedAmount: 2,
+          }
+
+      const warnings = currentWarnings.map((w) => ({
+        type: w.type,
+        severity: w.severity,
+        message: w.message,
+      }))
+
+      const purityByForm = {
+        alpha: yieldReport.purityByForm.alpha ?? 0,
+        beta: yieldReport.purityByForm.beta ?? 0,
+        gamma: yieldReport.purityByForm.gamma ?? 0,
+      }
+
+      const reportData: ReportData = {
+        taskName: currentTask.name,
+        formulaName: currentTask.formulaName,
+        creatorName: currentTask.creatorName,
+        createdAt: formatDate(currentTask.createdAt),
+        parameters,
+        results: {
+          crystalFormPurity: currentResult.crystalFormPurity,
+          yieldPrediction: yieldReport.actualYield,
+          theoreticalYield: yieldReport.theoreticalYield,
+          efficiency: yieldReport.efficiency,
+          dominantForm: getDominantForm(yieldReport.purityByForm),
+          purityByForm,
+          sizeDistribution: currentResult.sizeDistribution,
+          crystalFormEvolution: currentResult.crystalFormEvolution,
+        },
+        warnings,
+      }
+
+      const sizeChartElement = sizeChartRef.current?.querySelector('canvas')
+        ? sizeChartRef.current
+        : null
+      const evolutionChartElement = evolutionChartRef.current?.querySelector('canvas')
+        ? evolutionChartRef.current
+        : null
+
+      const blob = await generateReportPDF(
+        reportData,
+        sizeChartElement,
+        evolutionChartElement
+      )
+
+      const taskName = currentTask.name.replace(/\s+/g, '_')
+      downloadPDF(blob, `${taskName}_模拟报告.pdf`)
+    } catch (error) {
+      console.error('PDF generation failed:', error)
+      alert('PDF生成失败，请重试')
+    } finally {
+      setGeneratingPdf(false)
+    }
   }
 
   return (
@@ -146,14 +253,24 @@ export default function Results() {
         </div>
         <button
           onClick={handleGeneratePdf}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+          disabled={generatingPdf}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           style={{
             backgroundColor: 'var(--accent-blue)',
             color: '#fff',
           }}
         >
-          <Download size={16} />
-          下载PDF
+          {generatingPdf ? (
+            <>
+              <Loader2 size={16} className="animate-spin" />
+              生成中...
+            </>
+          ) : (
+            <>
+              <Download size={16} />
+              下载PDF
+            </>
+          )}
         </button>
       </div>
 
@@ -168,7 +285,9 @@ export default function Results() {
               粒度分布直方图
             </h2>
           </div>
-          <EChartsWrapper option={sizeOption} height="400px" />
+          <div ref={sizeChartRef}>
+            <EChartsWrapper option={sizeOption} height="400px" />
+          </div>
         </div>
 
         <div
@@ -181,7 +300,9 @@ export default function Results() {
               晶型演化曲线
             </h2>
           </div>
-          <EChartsWrapper option={evolutionOption} height="350px" />
+          <div ref={evolutionChartRef}>
+            <EChartsWrapper option={evolutionOption} height="350px" />
+          </div>
         </div>
       </div>
 
@@ -256,14 +377,24 @@ export default function Results() {
         <div className="mt-5 flex justify-end">
           <button
             onClick={handleGeneratePdf}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+            disabled={generatingPdf}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             style={{
               backgroundColor: 'var(--accent-blue)',
               color: '#fff',
             }}
           >
-            <FileText size={16} />
-            生成PDF报告
+            {generatingPdf ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                生成中...
+              </>
+            ) : (
+              <>
+                <FileText size={16} />
+                生成PDF报告
+              </>
+            )}
           </button>
         </div>
       </div>

@@ -10,6 +10,7 @@ import type {
   Approval,
   Formula,
   Recommendation,
+  ScaleUpPushRecord,
 } from '@/types'
 
 class CrystallizationDB extends Dexie {
@@ -23,10 +24,11 @@ class CrystallizationDB extends Dexie {
   approvals!: Table<Approval>
   formulas!: Table<Formula>
   recommendations!: Table<Recommendation>
+  scaleUpRecords!: Table<ScaleUpPushRecord>
 
   constructor() {
     super('CrystallizationDB')
-    this.version(1).stores({
+    this.version(2).stores({
       users: 'id, name, role, email',
       tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
       parameters: 'id, taskId',
@@ -37,6 +39,7 @@ class CrystallizationDB extends Dexie {
       approvals: 'id, taskId, approverId, level, result',
       formulas: 'id, name, isPaused',
       recommendations: 'id, formulaId, score',
+      scaleUpRecords: 'id, taskId, pushedAt, status',
     })
   }
 }

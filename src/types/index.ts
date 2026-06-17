@@ -143,6 +143,18 @@ export interface Recommendation {
   generatedAt: string
 }
 
+export interface ScaleUpPushRecord {
+  id: string
+  taskId: string
+  taskName: string
+  pushedAt: string
+  pushedBy: string
+  status: 'pushed' | 'accepted' | 'failed'
+  batchSize: string
+  targetLine: string
+  note: string
+}
+
 export interface DailyStats {
   date: string
   completionRate: number

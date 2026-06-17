@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
 import EChartsWrapper from '@/components/common/EChartsWrapper'
 import * as echarts from 'echarts'
-import { TASK_STATUS_LABELS, TASK_STATUS_COLORS } from '@/types'
-import type { TaskStatus } from '@/types'
-import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw } from 'lucide-react'
+import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, WARNING_TYPE_LABELS } from '@/types'
+import type { TaskStatus, ScaleUpPushRecord } from '@/types'
+import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw, FileText, UploadCloud } from 'lucide-react'
 
 const STATUS_FLOW: TaskStatus[] = [
   'pending_validation',
@@ -13,6 +13,19 @@ const STATUS_FLOW: TaskStatus[] = [
   'population_balance',
   'crystal_prediction',
   'completed',
+]
+
+const WARNING_REASON_MAP: Record<string, string> = {
+  metastable_zone: '介稳区超限，调整降温速率',
+  purity_low: '纯度低，调整搅拌转速',
+  consecutive_deviation: '连续偏差，优化参数组合',
+}
+
+const QUICK_REASONS = [
+  '介稳区超限调整',
+  '纯度低优化',
+  '晶型比例调整',
+  '收率提升',
 ]
 
 function getStatusIndex(status: TaskStatus): number {
@@ -37,10 +50,11 @@ function paramLabel(key: string): string {
 
 export default function TaskDetail() {
   const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
   const {
     currentTask, currentParams, currentMonitoring, currentResult, currentWarnings,
     currentAdjustments, currentApprovals, loadTask, adjustParameters, runSimulation,
-    submitForApproval, approveTask, currentUser,
+    submitForApproval, approveTask, currentUser, scaleUpRecords, loadScaleUpRecords,
   } = useCrystalStore()
 
   const [coolingRate, setCoolingRate] = useState(currentParams?.coolingRate ?? 0)
@@ -49,9 +63,14 @@ export default function TaskDetail() {
   const [approvalComment, setApprovalComment] = useState('')
   const [isSimulating, setIsSimulating] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isHighlighted, setIsHighlighted] = useState(false)
+  const adjustSectionRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (id) loadTask(id)
+    if (id) {
+      loadTask(id)
+      loadScaleUpRecords()
+    }
   }, [id])
 
   useEffect(() => {
@@ -60,6 +79,27 @@ export default function TaskDetail() {
       setStirSpeed(currentParams.stirSpeed)
     }
   }, [currentParams])
+
+  useEffect(() => {
+    const focus = searchParams.get('focus')
+    if (focus === 'adjust' && adjustSectionRef.current) {
+      setTimeout(() => {
+        adjustSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        setIsHighlighted(true)
+        setTimeout(() => setIsHighlighted(false), 3000)
+      }, 300)
+
+      const latestWarning = currentWarnings
+        .filter((w) => w.status === 'active' || w.status === 'acknowledged')
+        .sort((a, b) => new Date(b.triggeredAt).getTime() - new Date(a.triggeredAt).getTime())[0]
+      if (latestWarning) {
+        const presetReason = WARNING_REASON_MAP[latestWarning.type]
+        if (presetReason) {
+          setAdjustReason(presetReason)
+        }
+      }
+    }
+  }, [searchParams, currentWarnings])
 
   if (!currentTask) {
     return (
@@ -192,6 +232,22 @@ export default function TaskDetail() {
 
   const researcherApproval = currentApprovals.find((a) => a.level === 'researcher')
   const managerApproval = currentApprovals.find((a) => a.level === 'manager')
+  const taskScaleUpRecords = scaleUpRecords.filter((r) => r.taskId === id)
+  const hasScaleUpRecord = taskScaleUpRecords.length > 0
+
+  const getPushStatusLabel = (status: string) => {
+    const map: Record<string, string> = { pushed: '已推送', accepted: '已接收', failed: '推送失败' }
+    return map[status] || status
+  }
+
+  const getPushStatusColor = (status: string) => {
+    const map: Record<string, string> = { pushed: 'var(--accent-green)', accepted: 'var(--accent-blue)', failed: 'var(--accent-red)' }
+    return map[status] || 'var(--text-secondary)'
+  }
+
+  const getWarningForAdjustment = (adjustment: typeof currentAdjustments[0]) => {
+    return currentWarnings.find((w) => w.triggeredAt < adjustment.adjustedAt)
+  }
 
   return (
     <div className="animate-fade-in p-6 space-y-6">
@@ -324,6 +380,26 @@ export default function TaskDetail() {
                   </span>
                 </div>
               )}
+              {hasScaleUpRecord && (
+                <div className="relative pt-4">
+                  <div
+                    className="absolute left-[-18px] top-4 w-0.5 h-4"
+                    style={{ background: 'var(--accent-green)' }}
+                  />
+                  <div
+                    className="absolute left-[-22px] top-4 w-4 h-4 rounded-full border-2 flex items-center justify-center"
+                    style={{
+                      borderColor: 'var(--accent-blue)',
+                      background: 'var(--accent-blue)',
+                    }}
+                  >
+                    <UploadCloud className="w-2.5 h-2.5 text-white" />
+                  </div>
+                  <span className="text-sm font-medium" style={{ color: 'var(--accent-blue)' }}>
+                    已推送至放大系统
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -340,7 +416,15 @@ export default function TaskDetail() {
             </div>
           </div>
 
-          <div className="rounded-xl p-4 border" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+          <div
+            ref={adjustSectionRef}
+            className="rounded-xl p-4 border transition-all duration-500"
+            style={{
+              background: 'var(--bg-card)',
+              borderColor: isHighlighted ? 'var(--accent-blue)' : 'var(--border-color)',
+              boxShadow: isHighlighted ? '0 0 20px rgba(59, 130, 246, 0.3)' : 'none',
+            }}
+          >
             <h3 className="text-sm font-semibold mb-4 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
               <Settings className="w-4 h-4" />
               参数调整
@@ -389,27 +473,53 @@ export default function TaskDetail() {
                     </div>
                   </div>
                 </div>
-                <div className="flex items-end gap-3">
-                  <div className="flex-1">
-                    <label className="text-xs mb-1 block" style={{ color: 'var(--text-secondary)' }}>调整原因</label>
-                    <input
-                      type="text"
-                      value={adjustReason}
-                      onChange={(e) => setAdjustReason(e.target.value)}
-                      placeholder="输入调整原因..."
-                      className="w-full px-3 py-1.5 rounded text-sm border"
-                      style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
-                    />
+                <div className="space-y-2">
+                  <div className="flex items-end gap-3">
+                    <div className="flex-1">
+                      <label className="text-xs mb-1 block" style={{ color: 'var(--text-secondary)' }}>调整原因</label>
+                      <input
+                        type="text"
+                        value={adjustReason}
+                        onChange={(e) => setAdjustReason(e.target.value)}
+                        placeholder="输入调整原因..."
+                        className="w-full px-3 py-1.5 rounded text-sm border"
+                        style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                      />
+                    </div>
+                    <button
+                      onClick={handleResimulate}
+                      disabled={isSimulating || (!adjustReason && (coolingRate !== currentParams.coolingRate || stirSpeed !== currentParams.stirSpeed))}
+                      className="px-4 py-1.5 rounded-lg text-sm font-medium text-white transition-colors disabled:opacity-50"
+                      style={{ background: 'var(--accent-blue)' }}
+                    >
+                      <RotateCcw className="w-4 h-4 inline mr-1" />
+                      重新模拟
+                    </button>
                   </div>
-                  <button
-                    onClick={handleResimulate}
-                    disabled={isSimulating || (!adjustReason && (coolingRate !== currentParams.coolingRate || stirSpeed !== currentParams.stirSpeed))}
-                    className="px-4 py-1.5 rounded-lg text-sm font-medium text-white transition-colors disabled:opacity-50"
-                    style={{ background: 'var(--accent-blue)' }}
-                  >
-                    <RotateCcw className="w-4 h-4 inline mr-1" />
-                    重新模拟
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {QUICK_REASONS.map((reason) => (
+                      <button
+                        key={reason}
+                        onClick={() => setAdjustReason(reason)}
+                        className="px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
+                        style={{
+                          background: 'var(--bg-secondary)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-color)',
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.background = 'rgba(59, 130, 246, 0.1)'
+                          e.currentTarget.style.color = 'var(--accent-blue)'
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.background = 'var(--bg-secondary)'
+                          e.currentTarget.style.color = 'var(--text-secondary)'
+                        }}
+                      >
+                        {reason}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -446,6 +556,68 @@ export default function TaskDetail() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {currentAdjustments.length > 0 && (
+              <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                <h4 className="text-xs font-medium mb-3 flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  <FileText className="w-3.5 h-3.5" />
+                  复核日志
+                </h4>
+                <div className="space-y-3">
+                  {currentAdjustments.slice().reverse().map((adj) => {
+                    const relatedWarning = getWarningForAdjustment(adj)
+                    return (
+                      <div
+                        key={adj.id}
+                        className="p-3 rounded-lg border"
+                        style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)' }}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-2">
+                          <div className="flex items-center gap-2">
+                            <Settings className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} />
+                            <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {paramLabel(adj.parameter)} 调整
+                            </span>
+                          </div>
+                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {formatTime(adj.adjustedAt)}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span style={{ color: 'var(--text-secondary)' }}>操作人:</span>
+                            <span style={{ color: 'var(--text-primary)' }}>{adj.operatorName}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span style={{ color: 'var(--text-secondary)' }}>参数变化:</span>
+                            <span style={{ color: 'var(--accent-red)' }}>{adj.oldValue}</span>
+                            <span style={{ color: 'var(--text-muted)' }}>→</span>
+                            <span style={{ color: 'var(--accent-green)' }}>{adj.newValue}</span>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span style={{ color: 'var(--text-secondary)' }}>调整原因:</span>
+                            <span style={{ color: 'var(--text-primary)' }}>{adj.reason}</span>
+                          </div>
+                          {relatedWarning && (
+                            <div className="flex items-start gap-2 pt-1.5 mt-1.5 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" style={{ color: 'var(--accent-amber)' }} />
+                              <div>
+                                <span className="block" style={{ color: 'var(--text-primary)' }}>
+                                  触发预警: {WARNING_TYPE_LABELS[relatedWarning.type as keyof typeof WARNING_TYPE_LABELS] || relatedWarning.type}
+                                </span>
+                                <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>
+                                  {relatedWarning.message}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             )}
@@ -522,6 +694,76 @@ export default function TaskDetail() {
                   </div>
                 ) : null}
               </div>
+            </div>
+          )}
+
+          {currentTask.status === 'approved' && (
+            <div className="rounded-xl p-4 border" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
+              <h3 className="text-sm font-semibold mb-4 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                <UploadCloud className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} />
+                批量放大系统推送记录
+              </h3>
+              {taskScaleUpRecords.length === 0 ? (
+                <div className="text-center py-6">
+                  <UploadCloud className="w-10 h-10 mx-auto mb-2 opacity-30" style={{ color: 'var(--text-secondary)' }} />
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    审批完成后将自动推送至批量放大参数生成系统
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {taskScaleUpRecords.map((record) => (
+                    <div
+                      key={record.id}
+                      className="p-4 rounded-lg border"
+                      style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)' }}
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center gap-2">
+                          <UploadCloud className="w-4 h-4" style={{ color: getPushStatusColor(record.status) }} />
+                          <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                            {record.taskName}
+                          </span>
+                        </div>
+                        <span
+                          className="px-2.5 py-1 rounded-full text-xs font-medium"
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${getPushStatusColor(record.status)} 15%, transparent)`,
+                            color: getPushStatusColor(record.status),
+                          }}
+                        >
+                          {getPushStatusLabel(record.status)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span style={{ color: 'var(--text-secondary)' }}>推送人：</span>
+                          <span style={{ color: 'var(--text-primary)' }}>{record.pushedBy}</span>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-secondary)' }}>推送时间：</span>
+                          <span style={{ color: 'var(--text-primary)' }}>{formatTime(record.pushedAt)}</span>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-secondary)' }}>批次规模：</span>
+                          <span style={{ color: 'var(--text-primary)' }}>{record.batchSize}</span>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--text-secondary)' }}>目标产线：</span>
+                          <span style={{ color: 'var(--text-primary)' }}>{record.targetLine}</span>
+                        </div>
+                      </div>
+                      {record.note && (
+                        <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            备注：<span style={{ color: 'var(--text-primary)' }}>{record.note}</span>
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

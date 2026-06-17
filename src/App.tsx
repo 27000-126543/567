@@ -20,6 +20,7 @@ export default function App() {
   const loadRecommendations = useCrystalStore((s) => s.loadRecommendations)
   const loadPendingApprovals = useCrystalStore((s) => s.loadPendingApprovals)
   const loadDailyStats = useCrystalStore((s) => s.loadDailyStats)
+  const loadScaleUpRecords = useCrystalStore((s) => s.loadScaleUpRecords)
 
   useEffect(() => {
     seedDatabase().then(() => {
@@ -29,6 +30,7 @@ export default function App() {
       loadRecommendations()
       loadPendingApprovals()
       loadDailyStats()
+      loadScaleUpRecords()
     })
   }, [])
 

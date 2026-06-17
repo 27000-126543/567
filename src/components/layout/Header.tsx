@@ -1,6 +1,7 @@
 import { useLocation, Link } from 'react-router-dom'
 import { Bell, ChevronRight } from 'lucide-react'
 import { useCrystalStore } from '@/stores'
+import RoleSwitcher from '@/components/common/RoleSwitcher'
 
 const routeLabels: Record<string, string> = {
   '': '总览看板',
@@ -48,23 +49,27 @@ export default function Header() {
         ))}
       </div>
 
-      <Link
-        to="/warnings"
-        className="relative p-2 rounded-lg transition-colors"
-        style={{ color: 'var(--text-secondary)' }}
-        onMouseEnter={(e) => (e.currentTarget as HTMLElement).style.backgroundColor = 'var(--bg-tertiary)'}
-        onMouseLeave={(e) => (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent'}
-      >
-        <Bell size={18} />
-        {activeWarnings > 0 && (
-          <span
-            className="absolute -top-0.5 -right-0.5 w-4 h-4 flex items-center justify-center rounded-full text-xs font-bold text-white animate-pulse-warning"
-            style={{ backgroundColor: 'var(--accent-amber)', fontSize: '9px' }}
-          >
-            {activeWarnings}
-          </span>
-        )}
-      </Link>
+      <div className="flex items-center gap-3">
+        <RoleSwitcher />
+        <div className="w-px h-6" style={{ backgroundColor: 'var(--border-color)' }} />
+        <Link
+          to="/warnings"
+          className="relative p-2 rounded-lg transition-colors"
+          style={{ color: 'var(--text-secondary)' }}
+          onMouseEnter={(e) => (e.currentTarget as HTMLElement).style.backgroundColor = 'var(--bg-tertiary)'}
+          onMouseLeave={(e) => (e.currentTarget as HTMLElement).style.backgroundColor = 'transparent'}
+        >
+          <Bell size={18} />
+          {activeWarnings > 0 && (
+            <span
+              className="absolute -top-0.5 -right-0.5 w-4 h-4 flex items-center justify-center rounded-full text-xs font-bold text-white animate-pulse-warning"
+              style={{ backgroundColor: 'var(--accent-amber)', fontSize: '9px' }}
+            >
+              {activeWarnings}
+            </span>
+          )}
+        </Link>
+      </div>
     </header>
   )
 }
