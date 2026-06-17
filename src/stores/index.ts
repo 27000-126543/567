@@ -112,7 +112,8 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
     if (!task) return
     const params = await db.parameters.where('taskId').equals(taskId).first()
     const monitoring = await db.monitoring.where('taskId').equals(taskId).toArray()
-    const result = await db.results.where('taskId').equals(taskId).first()
+    const results = await db.results.where('taskId').equals(taskId).reverse().sortBy('generatedAt')
+    const result = results[0] || null
     const warnings = await db.warnings.where('taskId').equals(taskId).toArray()
     const adjustments = await db.adjustments.where('taskId').equals(taskId).toArray()
     const approvals = await db.approvals.where('taskId').equals(taskId).toArray()
@@ -122,7 +123,7 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
       currentTask: task,
       currentParams: params || null,
       currentMonitoring: monitoring,
-      currentResult: result || null,
+      currentResult: result,
       currentWarnings: warnings,
       currentAdjustments: adjustments,
       currentApprovals: approvals,

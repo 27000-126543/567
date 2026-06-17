@@ -48,13 +48,13 @@ function paramLabel(key: string): string {
   return map[key] || key
 }
 
-const REPORT_TRIGGER_LABELS: Record<string, string> = {
+const REPORT_TRIGGER_LABELS: Record<ReportVersionTrigger, string> = {
   initial_simulation: '初始模拟',
   review_simulation: '复核模拟',
   approval_release: '审批放行',
 }
 
-const REPORT_TRIGGER_COLORS: Record<string, string> = {
+const REPORT_TRIGGER_COLORS: Record<ReportVersionTrigger, string> = {
   initial_simulation: 'var(--accent-blue)',
   review_simulation: 'var(--accent-amber)',
   approval_release: 'var(--accent-green)',
@@ -103,6 +103,40 @@ export default function TaskDetail() {
   const selectedScaleUpVersion: ReportVersion | undefined = useMemo(() => {
     return reportVersions.find((rv) => rv.id === selectedScaleUpVersionId)
   }, [reportVersions, selectedScaleUpVersionId])
+
+  const reportVersionMap: Map<string, ReportVersion> = useMemo(() => {
+    const map = new Map<string, ReportVersion>()
+    reportVersions.forEach((rv) => map.set(rv.id, rv))
+    return map
+  }, [reportVersions])
+
+  const getVersionDisplay = (resultVersionId?: string) => {
+    if (!resultVersionId) return null
+    const rv = reportVersionMap.get(resultVersionId)
+    if (!rv) {
+      return (
+        <span style={{ color: 'var(--text-secondary)' }}>
+          {resultVersionId.slice(0, 8)}...
+        </span>
+      )
+    }
+    return (
+      <div className="flex items-center gap-2 flex-wrap">
+        <span
+          className="px-2 py-0.5 rounded-full text-xs font-medium"
+          style={{
+            backgroundColor: `color-mix(in srgb, ${REPORT_TRIGGER_COLORS[rv.trigger]} 15%, transparent)`,
+            color: REPORT_TRIGGER_COLORS[rv.trigger],
+          }}
+        >
+          V{rv.version}
+        </span>
+        <span style={{ color: 'var(--text-primary)' }}>{REPORT_TRIGGER_LABELS[rv.trigger]}</span>
+        <span style={{ color: 'var(--text-tertiary)' }}>·</span>
+        <span style={{ color: 'var(--text-secondary)' }}>{formatTime(rv.generatedAt)}</span>
+      </div>
+    )
+  }
 
   const handleManualPushToScaleUp = async () => {
     if (!id || !selectedScaleUpVersionId) return
@@ -1236,7 +1270,7 @@ export default function TaskDetail() {
 {record.resultVersionId && (
   <div className="mt-2 text-xs">
     <span style={{ color: 'var(--text-secondary)' }}>推送结果版本：</span>
-    <span style={{ color: 'var(--accent-blue)' }}>{record.resultVersionId.slice(0, 8)}...</span>
+    {getVersionDisplay(record.resultVersionId)}
   </div>
 )}
                       {record.note && (

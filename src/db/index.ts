@@ -277,9 +277,105 @@ export async function seedMissingAuxData() {
     const allTasks = await db.tasks.toArray()
     if (allTasks.length === 0) return
 
+    const allReportVersions = await db.reportVersions.toArray()
+    const hasOldData = (() => {
+      if (allReportVersions.length === 0) return false
+      const taskVersionMap = new Map<string, Set<string>>()
+      allReportVersions.forEach((rv) => {
+        if (!taskVersionMap.has(rv.taskId)) taskVersionMap.set(rv.taskId, new Set())
+        taskVersionMap.get(rv.taskId)!.add(rv.resultId)
+      })
+      for (const [taskId, resultIds] of taskVersionMap) {
+        const versionsForTask = allReportVersions.filter(rv => rv.taskId === taskId)
+        if (versionsForTask.length > 1 && resultIds.size === 1) {
+          return true
+        }
+      }
+      return false
+    })()
+
+    const hasOldScaleUpData = async () => {
+      const scaleUps = await db.scaleUpRecords.toArray()
+      return scaleUps.some((su) => {
+        if (!su.resultVersionId) return false
+        return su.resultVersionId.startsWith('result-') || (su.resultVersionId.length > 20 && !su.resultVersionId.startsWith('rv-'))
+      })
+    }
+
+    const existingScaleUpsHaveOldIds = await hasOldScaleUpData()
+
+    if (hasOldData || existingScaleUpsHaveOldIds) {
+      console.log('[seed] 检测到旧版本数据，正在清理并重新生成...')
+      await db.reportVersions.clear()
+      await db.reviewSnapshots.clear()
+      await db.scaleUpRecords.clear()
+      console.log('[seed] 旧数据清理完成，将重新生成完整数据链路')
+    }
+
+    const sizeBuckets = ['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100']
+    const makeDist = (seed: number) => sizeBuckets.map((range) => ({
+      range,
+      frequency: 8 + Math.abs(Math.sin(seed + range.charCodeAt(0))) * 30,
+    }))
+    const makeEvolution = (alphaBase: number, betaBase: number, gammaBase: number, seed: number) => {
+      const arr = []
+      for (let t = 0; t <= 120; t += 10) {
+        arr.push({
+          time: t,
+          alpha: Math.min(98, Math.max(20, alphaBase + t * 0.35 + Math.sin(seed + t) * 5)),
+          beta: Math.max(2, Math.min(60, betaBase - t * 0.2 + Math.cos(seed + t) * 3)),
+          gamma: Math.max(1, Math.min(40, gammaBase - t * 0.12 + Math.sin(seed * 2 + t) * 2)),
+        })
+      }
+      return arr
+    }
+
+    const makeVariedResult = (baseResult: SimulationResult, version: number, taskSeed: number): SimulationResult => {
+      const factors: Record<number, { yield: number; purity: number; seedOffset: number; alphaBase: number; betaBase: number; gammaBase: number }> = {
+        1: { yield: 0.82, purity: 0.85, seedOffset: 100, alphaBase: 35, betaBase: 42, gammaBase: 23 },
+        2: { yield: 0.91, purity: 0.93, seedOffset: 200, alphaBase: 50, betaBase: 32, gammaBase: 18 },
+        3: { yield: 0.97, purity: 0.98, seedOffset: 300, alphaBase: 62, betaBase: 22, gammaBase: 16 },
+      }
+      const f = factors[version] || factors[1]
+      const baseYield = baseResult.yieldReport?.actualYield ?? baseResult.yieldPrediction ?? 85
+      const basePurity = baseResult.crystalFormPurity ?? 90
+      const baseTheo = baseResult.yieldReport?.theoreticalYield ?? 95
+      const baseEff = baseResult.yieldReport?.efficiency ?? 90
+
+      const actualYield = Math.round(baseYield * f.yield * 10) / 10
+      const theoreticalYield = Math.round(baseTheo * f.yield * 10) / 10
+      const crystalFormPurity = Math.round(basePurity * f.purity * 10) / 10
+      const efficiency = Math.round(baseEff * Math.min(1, f.yield + 0.1) * 10) / 10
+
+      return {
+        ...baseResult,
+        id: `result-${baseResult.taskId}-v${version}`,
+        taskId: baseResult.taskId,
+        yieldPrediction: actualYield,
+        crystalFormPurity,
+        sizeDistribution: makeDist(taskSeed + f.seedOffset),
+        crystalFormEvolution: makeEvolution(f.alphaBase, f.betaBase, f.gammaBase, taskSeed + f.seedOffset),
+        yieldReport: {
+          theoreticalYield,
+          actualYield,
+          efficiency,
+          dominantForm: 'α',
+          purityByForm: {
+            alpha: crystalFormPurity,
+            beta: Math.round((100 - crystalFormPurity) * 0.6 * 10) / 10,
+            gamma: Math.round((100 - crystalFormPurity) * 0.4 * 10) / 10,
+          },
+        },
+        generatedAt: version === 1
+          ? baseResult.generatedAt
+          : new Date(new Date(baseResult.generatedAt).getTime() + (version - 1) * 2 * 3600 * 1000).toISOString(),
+      }
+    }
+
     const existingVersions = await db.reportVersions.count()
     if (existingVersions === 0) {
       const versionsToAdd: ReportVersion[] = []
+      const resultsToAdd: SimulationResult[] = []
       const triggerLabels: Record<string, string> = {
         initial_simulation: '初始模拟',
         review_simulation: '复核模拟',
@@ -289,18 +385,28 @@ export async function seedMissingAuxData() {
       const allResults = await db.results.toArray()
       allResults.forEach((r) => resultIdCache.set(r.taskId, r.id))
 
-      allTasks.forEach((task) => {
-        const resultId = resultIdCache.get(task.id)
-        if (!resultId) return
+      for (const task of allTasks) {
+        const originalResultId = resultIdCache.get(task.id)
+        if (!originalResultId) continue
+
+        const originalResult = await db.results.get(originalResultId)
+        if (!originalResult) continue
+
+        const taskSeed = task.id.charCodeAt(task.id.length - 1)
 
         if (task.status === 'approved') {
+          const resultV1 = makeVariedResult(originalResult, 1, taskSeed)
+          const resultV2 = makeVariedResult(originalResult, 2, taskSeed)
+          const resultV3 = makeVariedResult(originalResult, 3, taskSeed)
+          resultsToAdd.push(resultV1, resultV2, resultV3)
+
           versionsToAdd.push({
             id: `rv-${task.id}-1`,
             taskId: task.id,
             version: 1,
             trigger: 'initial_simulation',
-            resultId,
-            generatedAt: task.createdAt,
+            resultId: resultV1.id,
+            generatedAt: resultV1.generatedAt,
             generatedBy: task.creatorName,
             fileName: `V1_${triggerLabels.initial_simulation}`,
           })
@@ -309,8 +415,8 @@ export async function seedMissingAuxData() {
             taskId: task.id,
             version: 2,
             trigger: 'review_simulation',
-            resultId,
-            generatedAt: new Date(new Date(task.createdAt).getTime() + 2 * 3600 * 1000).toISOString(),
+            resultId: resultV2.id,
+            generatedAt: resultV2.generatedAt,
             generatedBy: '李研',
             fileName: `V2_${triggerLabels.review_simulation}`,
           })
@@ -319,30 +425,37 @@ export async function seedMissingAuxData() {
             taskId: task.id,
             version: 3,
             trigger: 'approval_release',
-            resultId,
-            generatedAt: new Date(new Date(task.createdAt).getTime() + 4 * 3600 * 1000).toISOString(),
+            resultId: resultV3.id,
+            generatedAt: resultV3.generatedAt,
             generatedBy: '王经理',
             fileName: `V3_${triggerLabels.approval_release}`,
           })
         } else if (task.status === 'completed') {
+          const resultV1 = makeVariedResult(originalResult, 1, taskSeed)
+          resultsToAdd.push(resultV1)
+
           versionsToAdd.push({
             id: `rv-${task.id}-1`,
             taskId: task.id,
             version: 1,
             trigger: 'initial_simulation',
-            resultId,
-            generatedAt: task.createdAt,
+            resultId: resultV1.id,
+            generatedAt: resultV1.generatedAt,
             generatedBy: task.creatorName,
             fileName: `V1_${triggerLabels.initial_simulation}`,
           })
         } else if (task.status === 'pending_researcher_approval' || task.status === 'pending_manager_approval') {
+          const resultV1 = makeVariedResult(originalResult, 1, taskSeed)
+          const resultV2 = makeVariedResult(originalResult, 2, taskSeed)
+          resultsToAdd.push(resultV1, resultV2)
+
           versionsToAdd.push({
             id: `rv-${task.id}-1`,
             taskId: task.id,
             version: 1,
             trigger: 'initial_simulation',
-            resultId,
-            generatedAt: task.createdAt,
+            resultId: resultV1.id,
+            generatedAt: resultV1.generatedAt,
             generatedBy: task.creatorName,
             fileName: `V1_${triggerLabels.initial_simulation}`,
           })
@@ -351,13 +464,17 @@ export async function seedMissingAuxData() {
             taskId: task.id,
             version: 2,
             trigger: 'review_simulation',
-            resultId,
-            generatedAt: new Date(new Date(task.createdAt).getTime() + 1.5 * 3600 * 1000).toISOString(),
+            resultId: resultV2.id,
+            generatedAt: resultV2.generatedAt,
             generatedBy: '李研',
             fileName: `V2_${triggerLabels.review_simulation}`,
           })
         }
-      })
+      }
+
+      if (resultsToAdd.length > 0) {
+        await db.results.bulkAdd(resultsToAdd)
+      }
       if (versionsToAdd.length > 0) {
         await db.reportVersions.bulkAdd(versionsToAdd)
       }
@@ -467,9 +584,6 @@ export async function seedMissingAuxData() {
     const existingScaleUps = await db.scaleUpRecords.count()
     if (existingScaleUps === 0) {
       const approvedTasks = allTasks.filter((t) => t.status === 'approved')
-      const resultIdCache2 = new Map<string, string>()
-      const allResults2 = await db.results.toArray()
-      allResults2.forEach((r) => resultIdCache2.set(r.taskId, r.id))
       const scaleUpsToAdd: ScaleUpPushRecord[] = approvedTasks.map((task, idx) => {
         const batchSizes = ['100 L', '500 L', '1000 L', '5000 L']
         const lines = ['A-结晶车间-1线', 'A-结晶车间-2线', 'B-原料药产线', 'C-固体制剂产线']
@@ -484,7 +598,7 @@ export async function seedMissingAuxData() {
           status: 'pushed',
           batchSize,
           targetLine: lines[idx % lines.length],
-          resultVersionId: resultIdCache2.get(task.id) || `rv-${task.id}-3`,
+          resultVersionId: `rv-${task.id}-3`,
           parameterPackage: {
             targetBatchSize: batchSize,
             crystallizerVolume: (5 + idx) * volFactor,

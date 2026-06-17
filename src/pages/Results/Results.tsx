@@ -35,6 +35,12 @@ export default function Results() {
     }
   }, [id])
 
+  const selectedVersionId = searchParams.get('version')
+  const activeReportVersion: ReportVersion | undefined = useMemo(() => {
+    if (!selectedVersionId) return undefined
+    return reportVersions.find((rv) => rv.id === selectedVersionId)
+  }, [reportVersions, selectedVersionId])
+
   useEffect(() => {
     if (activeReportVersion?.resultId) {
       loadResultById(activeReportVersion.resultId)
@@ -48,12 +54,6 @@ export default function Results() {
       clearSelectedVersionResult()
     }
   }, [])
-
-  const selectedVersionId = searchParams.get('version')
-  const activeReportVersion: ReportVersion | undefined = useMemo(() => {
-    if (!selectedVersionId) return undefined
-    return reportVersions.find((rv) => rv.id === selectedVersionId)
-  }, [reportVersions, selectedVersionId])
 
   const displayResult = selectedVersionResult ?? currentResult
 
