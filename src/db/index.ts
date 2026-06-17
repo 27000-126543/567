@@ -32,32 +32,7 @@ class CrystallizationDB extends Dexie {
 
   constructor() {
     super('CrystallizationDB')
-    this.version(1).stores({
-      users: 'id, name, role, email',
-      tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
-      parameters: 'id, taskId',
-      monitoring: 'id, taskId, timestamp',
-      results: 'id, taskId',
-      warnings: 'id, taskId, type, severity, status, triggeredAt',
-      adjustments: 'id, taskId, operatorId, adjustedAt',
-      approvals: 'id, taskId, approverId, level, result',
-      formulas: 'id, name, isPaused',
-      recommendations: 'id, formulaId, score',
-    })
-    this.version(2).stores({
-      users: 'id, name, role, email',
-      tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
-      parameters: 'id, taskId',
-      monitoring: 'id, taskId, timestamp',
-      results: 'id, taskId',
-      warnings: 'id, taskId, type, severity, status, triggeredAt',
-      adjustments: 'id, taskId, operatorId, adjustedAt',
-      approvals: 'id, taskId, approverId, level, result',
-      formulas: 'id, name, isPaused',
-      recommendations: 'id, formulaId, score',
-      scaleUpRecords: 'id, taskId, pushedAt, status',
-    })
-    this.version(3).stores({
+    this.version(31).stores({
       users: 'id, name, role, email',
       tasks: 'id, formulaId, status, creatorId, createdAt, isPaused',
       parameters: 'id, taskId',
@@ -79,7 +54,10 @@ export const db = new CrystallizationDB()
 
 export async function seedDatabase() {
   const userCount = await db.users.count()
-  if (userCount > 0) return
+  if (userCount > 0) {
+    await seedMissingAuxData()
+    return
+  }
 
   try {
     await db.transaction(
@@ -290,5 +268,246 @@ export async function seedDatabase() {
     )
   } catch (e) {
     console.warn('Database seed skipped or failed:', e)
+  }
+  await seedMissingAuxData()
+}
+
+export async function seedMissingAuxData() {
+  try {
+    const allTasks = await db.tasks.toArray()
+    if (allTasks.length === 0) return
+
+    const existingVersions = await db.reportVersions.count()
+    if (existingVersions === 0) {
+      const versionsToAdd: ReportVersion[] = []
+      const triggerLabels: Record<string, string> = {
+        initial_simulation: '初始模拟',
+        review_simulation: '复核模拟',
+        approval_release: '审批放行',
+      }
+      const resultIdCache = new Map<string, string>()
+      const allResults = await db.results.toArray()
+      allResults.forEach((r) => resultIdCache.set(r.taskId, r.id))
+
+      allTasks.forEach((task) => {
+        const resultId = resultIdCache.get(task.id)
+        if (!resultId) return
+
+        if (task.status === 'approved') {
+          versionsToAdd.push({
+            id: `rv-${task.id}-1`,
+            taskId: task.id,
+            version: 1,
+            trigger: 'initial_simulation',
+            resultId,
+            generatedAt: task.createdAt,
+            generatedBy: task.creatorName,
+            fileName: `V1_${triggerLabels.initial_simulation}`,
+          })
+          versionsToAdd.push({
+            id: `rv-${task.id}-2`,
+            taskId: task.id,
+            version: 2,
+            trigger: 'review_simulation',
+            resultId,
+            generatedAt: new Date(new Date(task.createdAt).getTime() + 2 * 3600 * 1000).toISOString(),
+            generatedBy: '李研',
+            fileName: `V2_${triggerLabels.review_simulation}`,
+          })
+          versionsToAdd.push({
+            id: `rv-${task.id}-3`,
+            taskId: task.id,
+            version: 3,
+            trigger: 'approval_release',
+            resultId,
+            generatedAt: new Date(new Date(task.createdAt).getTime() + 4 * 3600 * 1000).toISOString(),
+            generatedBy: '王经理',
+            fileName: `V3_${triggerLabels.approval_release}`,
+          })
+        } else if (task.status === 'completed') {
+          versionsToAdd.push({
+            id: `rv-${task.id}-1`,
+            taskId: task.id,
+            version: 1,
+            trigger: 'initial_simulation',
+            resultId,
+            generatedAt: task.createdAt,
+            generatedBy: task.creatorName,
+            fileName: `V1_${triggerLabels.initial_simulation}`,
+          })
+        } else if (task.status === 'pending_researcher_approval' || task.status === 'pending_manager_approval') {
+          versionsToAdd.push({
+            id: `rv-${task.id}-1`,
+            taskId: task.id,
+            version: 1,
+            trigger: 'initial_simulation',
+            resultId,
+            generatedAt: task.createdAt,
+            generatedBy: task.creatorName,
+            fileName: `V1_${triggerLabels.initial_simulation}`,
+          })
+          versionsToAdd.push({
+            id: `rv-${task.id}-2`,
+            taskId: task.id,
+            version: 2,
+            trigger: 'review_simulation',
+            resultId,
+            generatedAt: new Date(new Date(task.createdAt).getTime() + 1.5 * 3600 * 1000).toISOString(),
+            generatedBy: '李研',
+            fileName: `V2_${triggerLabels.review_simulation}`,
+          })
+        }
+      })
+      if (versionsToAdd.length > 0) {
+        await db.reportVersions.bulkAdd(versionsToAdd)
+      }
+    }
+
+    const existingSnapshots = await db.reviewSnapshots.count()
+    if (existingSnapshots === 0) {
+      const approvedOrReviewTasks = allTasks.filter((t) =>
+        ['approved', 'pending_researcher_approval', 'pending_manager_approval', 'completed'].includes(t.status),
+      )
+      const paramCache = new Map<string, ParameterSet>()
+      const resultCache = new Map<string, SimulationResult>()
+      const allParams = await db.parameters.toArray()
+      const allResults = await db.results.toArray()
+      allParams.forEach((p) => paramCache.set(p.taskId, p))
+      allResults.forEach((r) => resultCache.set(r.taskId, r))
+
+      const snapshotsToAdd: ReviewSnapshot[] = []
+      approvedOrReviewTasks.forEach((task, idx) => {
+        if (idx % 2 !== 0) return
+        const param = paramCache.get(task.id)
+        const result = resultCache.get(task.id)
+        if (!param || !result) return
+
+        const beforeCooling = Math.max(0.05, param.coolingRate * 0.8)
+        const beforeStir = Math.max(50, param.stirSpeed * 0.85)
+        const afterCooling = param.coolingRate
+        const afterStir = param.stirSpeed
+        const beforeYield = Math.max(50, result.yieldPrediction * 0.88)
+        const afterYield = result.yieldPrediction
+        const beforePurity = Math.max(70, result.crystalFormPurity * 0.9)
+        const afterPurity = result.crystalFormPurity
+
+        const sizeBuckets = ['0-10', '10-20', '20-30', '30-40', '40-50', '50-60', '60-70', '70-80', '80-90', '90-100']
+        const makeDist = (seed: number) => sizeBuckets.map((range) => ({
+          range,
+          frequency: 8 + Math.abs(Math.sin(seed + range.charCodeAt(0))) * 30,
+        }))
+
+        const makeEvolution = (alphaBase: number, betaBase: number, gammaBase: number, seed: number) => {
+          const arr = []
+          for (let t = 0; t <= 120; t += 10) {
+            arr.push({
+              time: t,
+              alpha: Math.min(98, Math.max(20, alphaBase + t * 0.35 + Math.sin(seed + t) * 5)),
+              beta: Math.max(2, Math.min(60, betaBase - t * 0.2 + Math.cos(seed + t) * 3)),
+              gamma: Math.max(1, Math.min(40, gammaBase - t * 0.12 + Math.sin(seed * 2 + t) * 2)),
+            })
+          }
+          return arr
+        }
+
+        snapshotsToAdd.push({
+          id: `snap-${task.id}`,
+          taskId: task.id,
+          warningId: `warn-aux-${task.id}`,
+          warningType: idx % 4 === 0 ? 'metastable_zone' : idx % 4 === 2 ? 'purity_low' : 'form_ratio',
+          operatorId: 'u2',
+          operatorName: '李研',
+          reason: idx % 4 === 0 ? '介稳区超限调整' : idx % 4 === 2 ? '纯度低优化' : '晶型比例调整',
+          beforeParams: {
+            coolingRate: beforeCooling,
+            stirSpeed: beforeStir,
+          },
+          afterParams: {
+            coolingRate: afterCooling,
+            stirSpeed: afterStir,
+          },
+          beforeResult: {
+            ...result,
+            id: `result-before-${task.id}`,
+            sizeDistribution: makeDist(11 + idx),
+            crystalFormEvolution: makeEvolution(35, 40, 25, 21 + idx),
+            yieldPrediction: beforeYield,
+            crystalFormPurity: beforePurity,
+            yieldReport: {
+              theoreticalYield: beforeYield / 0.9,
+              actualYield: beforeYield,
+              efficiency: 90,
+              dominantForm: 'α',
+              purityByForm: { alpha: beforePurity, beta: (100 - beforePurity) * 0.6, gamma: (100 - beforePurity) * 0.4 },
+            },
+          },
+          afterResult: {
+            ...result,
+            id: `result-after-${task.id}`,
+            sizeDistribution: makeDist(33 + idx),
+            crystalFormEvolution: makeEvolution(55, 28, 17, 44 + idx),
+            yieldPrediction: afterYield,
+            crystalFormPurity: afterPurity,
+            yieldReport: {
+              theoreticalYield: afterYield / 0.92,
+              actualYield: afterYield,
+              efficiency: 92,
+              dominantForm: 'α',
+              purityByForm: { alpha: afterPurity, beta: (100 - afterPurity) * 0.55, gamma: (100 - afterPurity) * 0.45 },
+            },
+          },
+          createdAt: new Date(new Date(task.createdAt).getTime() + 1.2 * 3600 * 1000).toISOString(),
+        })
+      })
+      if (snapshotsToAdd.length > 0) {
+        await db.reviewSnapshots.bulkAdd(snapshotsToAdd)
+      }
+    }
+
+    const existingScaleUps = await db.scaleUpRecords.count()
+    if (existingScaleUps === 0) {
+      const approvedTasks = allTasks.filter((t) => t.status === 'approved')
+      const resultIdCache2 = new Map<string, string>()
+      const allResults2 = await db.results.toArray()
+      allResults2.forEach((r) => resultIdCache2.set(r.taskId, r.id))
+      const scaleUpsToAdd: ScaleUpPushRecord[] = approvedTasks.map((task, idx) => {
+        const batchSizes = ['100 L', '500 L', '1000 L', '5000 L']
+        const lines = ['A-结晶车间-1线', 'A-结晶车间-2线', 'B-原料药产线', 'C-固体制剂产线']
+        const batchSize = batchSizes[idx % batchSizes.length]
+        const volFactor = parseInt(batchSize) / 100
+        return {
+          id: `scaleup-${task.id}`,
+          taskId: task.id,
+          taskName: task.name,
+          pushedBy: '王经理',
+          pushedAt: new Date(new Date(task.createdAt).getTime() + 5 * 3600 * 1000).toISOString(),
+          status: 'pushed',
+          batchSize,
+          targetLine: lines[idx % lines.length],
+          resultVersionId: resultIdCache2.get(task.id) || `rv-${task.id}-3`,
+          parameterPackage: {
+            targetBatchSize: batchSize,
+            crystallizerVolume: (5 + idx) * volFactor,
+            seedAmount: 1 + idx * 0.2,
+            supersaturation: 1.2 + idx * 0.1,
+            stirringStrategy: idx % 2 === 0 ? '恒速搅拌300rpm' : '梯度搅拌200→400rpm',
+            coolingProgram: [
+              { time: 0, temp: 65 },
+              { time: 30, temp: 50 },
+              { time: 60, temp: 35 },
+              { time: 90, temp: 22 },
+              { time: 120, temp: 15 },
+            ],
+            riskSummary: idx % 3 === 0 ? '无活跃预警' : '关注介稳区上限',
+          },
+          note: '审批通过后自动推送至放大系统',
+        }
+      })
+      if (scaleUpsToAdd.length > 0) {
+        await db.scaleUpRecords.bulkAdd(scaleUpsToAdd)
+      }
+    }
+  } catch (e) {
+    console.warn('Aux data seed skipped:', e)
   }
 }

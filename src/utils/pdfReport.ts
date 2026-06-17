@@ -27,6 +27,11 @@ export interface ReportData {
     severity: string
     message: string
   }>
+  reportVersion?: {
+    version: number
+    trigger: 'initial_simulation' | 'review_simulation' | 'approval_release'
+    fileName: string
+  }
 }
 
 const PAGE_WIDTH = 210
@@ -453,6 +458,28 @@ export async function generateReportPDF(
     align: 'center',
   })
 
+  if (data.reportVersion) {
+    const { version, trigger } = data.reportVersion
+    const triggerMap: Record<string, { label: string; bg: number[]; fg: number[] }> = {
+      initial_simulation: { label: 'Initial Simulation 初始模拟', bg: [59, 130, 246], fg: COLORS.white },
+      review_simulation: { label: 'Review Simulation 复核模拟', bg: [245, 158, 11], fg: COLORS.white },
+      approval_release: { label: 'Approval Release 审批放行', bg: [16, 185, 129], fg: COLORS.white },
+    }
+    const badge = triggerMap[trigger] || triggerMap.initial_simulation
+    const badgeText = `V${version}  ·  ${badge.label}`
+    const badgeWidth = 80
+    const badgeHeight = 10
+    const badgeX = PAGE_WIDTH / 2 - badgeWidth / 2
+    const badgeY = currentY + 28
+    setFillColor(doc, badge.bg)
+    doc.roundedRect(badgeX, badgeY, badgeWidth, badgeHeight, 3, 3, 'F')
+    setTextColor(doc, badge.fg)
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(8)
+    doc.text(badgeText, PAGE_WIDTH / 2, badgeY + 6.5, { align: 'center' })
+    currentY += 8
+  }
+
   currentY += 35
 
   setFillColor(doc, COLORS.lightBlue)
@@ -670,11 +697,22 @@ export async function generateReportPDF(
   const infoColWidths = [50, 60, 50, 30]
   const infoHeaders = ['Item', 'Details', 'Item', 'Details']
   const now = new Date()
-  const infoRows = [
+  const infoRows: string[][] = [
     ['Report Generated', now.toLocaleDateString('en-US'), 'Time', now.toLocaleTimeString('en-US')],
     ['Platform', 'Crystallization Simulation Platform', 'Version', 'v1.0.0'],
     ['Data Source', 'Simulation Engine', 'Status', 'Completed'],
   ]
+  if (data.reportVersion) {
+    const triggerMap: Record<string, string> = {
+      initial_simulation: 'Initial Simulation',
+      review_simulation: 'Review Simulation',
+      approval_release: 'Approval Release',
+    }
+    infoRows.push(
+      ['Report Version', `V${data.reportVersion.version}`, 'Report Type', triggerMap[data.reportVersion.trigger] || 'Unknown'],
+      ['Report File', data.reportVersion.fileName, '', ''],
+    )
+  }
 
   currentY = drawTableHeader(doc, infoHeaders, infoColWidths, MARGIN, currentY)
   infoRows.forEach((row, i) => {

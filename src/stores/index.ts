@@ -44,6 +44,7 @@ interface CrystallizationState {
   scaleUpRecords: ScaleUpPushRecord[]
   reviewSnapshots: ReviewSnapshot[]
   reportVersions: ReportVersion[]
+  selectedVersionResult: SimulationResult | null
 
   setCurrentUser: (user: User) => void
   loadTasks: () => Promise<void>
@@ -67,7 +68,9 @@ interface CrystallizationState {
   loadReviewSnapshots: (taskId: string) => Promise<void>
   createReviewSnapshot: (taskId: string, warningId: string | null, warningType: string | null, reason: string, beforeParams: { coolingRate: number; stirSpeed: number }, afterParams: { coolingRate: number; stirSpeed: number }, beforeResult: SimulationResult | null) => Promise<void>
   loadReportVersions: (taskId: string) => Promise<void>
-  createReportVersion: (taskId: string, trigger: 'initial_simulation' | 'review_simulation' | 'approval_release', resultId: string) => Promise<void>
+  createReportVersion: (taskId: string, trigger: 'initial_simulation' | 'review_simulation' | 'approval_release', resultId: string) => Promise<ReportVersion | undefined>
+  loadResultById: (resultId: string) => Promise<SimulationResult | undefined>
+  clearSelectedVersionResult: () => void
 }
 
 function generateId(): string {
@@ -92,6 +95,7 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
   scaleUpRecords: [],
   reviewSnapshots: [],
   reportVersions: [],
+  selectedVersionResult: null,
 
   setCurrentUser: (user) => {
     set({ currentUser: user })
@@ -289,7 +293,9 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
       generatedAt: new Date().toISOString(),
     }
 
-    await db.results.where('taskId').equals(taskId).delete()
+    if (!isReview) {
+      await db.results.where('taskId').equals(taskId).delete()
+    }
     await db.results.add(result)
 
     const now = new Date().toISOString()
@@ -411,7 +417,8 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
       if (result === 'approved') {
         const user = get().currentUser
         const taskParams = await db.parameters.where('taskId').equals(approval.taskId).first()
-        const taskResult = await db.results.where('taskId').equals(approval.taskId).first()
+        const taskResults = await db.results.where('taskId').equals(approval.taskId).reverse().sortBy('generatedAt')
+        const taskResult = taskResults[0]
         const taskWarnings = await db.warnings.where('taskId').equals(approval.taskId).toArray()
         const activeWarnings = taskWarnings.filter(w => w.status === 'active' || w.status === 'acknowledged')
 
@@ -437,6 +444,8 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
           supersaturation: taskParams.supersaturation,
         } : undefined
 
+        const reportVersion = await get().createReportVersion(approval.taskId, 'approval_release', taskResult?.id ?? '')
+
         const pushRecord: ScaleUpPushRecord = {
           id: generateId(),
           taskId: approval.taskId,
@@ -447,12 +456,11 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
           batchSize: parameterPackage?.targetBatchSize ?? '标准批次',
           targetLine: '生产一线',
           note: comment || '经理审批通过，自动推送至放大生产',
-          resultVersionId: taskResult?.id,
+          resultVersionId: reportVersion?.id,
           parameterPackage,
         }
         await db.scaleUpRecords.add(pushRecord)
         await get().loadScaleUpRecords()
-        await get().createReportVersion(approval.taskId, 'approval_release', taskResult?.id ?? '')
       }
     }
 
@@ -747,5 +755,16 @@ export const useCrystalStore = create<CrystallizationState>((set, get) => ({
     await db.reportVersions.add(version)
     const versions = await db.reportVersions.where('taskId').equals(taskId).reverse().sortBy('version')
     set({ reportVersions: versions })
+    return version
+  },
+
+  loadResultById: async (resultId) => {
+    const result = await db.results.get(resultId)
+    set({ selectedVersionResult: result || null })
+    return result
+  },
+
+  clearSelectedVersionResult: () => {
+    set({ selectedVersionResult: null })
   },
 }))

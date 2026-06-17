@@ -1,24 +1,78 @@
-import { useEffect, useRef, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
 import EChartsWrapper from '@/components/common/EChartsWrapper'
 import * as echarts from 'echarts'
-import { Download, FileText, BarChart3, TrendingUp, PieChart, Loader2 } from 'lucide-react'
+import { Download, FileText, BarChart3, TrendingUp, PieChart, Loader2, Layers } from 'lucide-react'
 import { generateReportPDF, downloadPDF } from '@/utils/pdfReport'
 import type { ReportData } from '@/utils/pdfReport'
+import type { ReportVersion, ReportVersionTrigger } from '@/types'
+
+const REPORT_TRIGGER_LABELS: Record<ReportVersionTrigger, string> = {
+  initial_simulation: '初始模拟',
+  review_simulation: '复核模拟',
+  approval_release: '审批放行',
+}
+
+const REPORT_TRIGGER_COLORS: Record<ReportVersionTrigger, string> = {
+  initial_simulation: 'var(--accent-blue)',
+  review_simulation: 'var(--accent-amber)',
+  approval_release: 'var(--accent-green)',
+}
 
 export default function Results() {
   const { id } = useParams<{ id: string }>()
-  const { currentTask, currentResult, currentWarnings, currentParams, loadTask } = useCrystalStore()
+  const [searchParams] = useSearchParams()
+  const { currentTask, currentResult, currentWarnings, currentParams, loadTask, reportVersions, loadReportVersions, selectedVersionResult, loadResultById, clearSelectedVersionResult } = useCrystalStore()
   const [generatingPdf, setGeneratingPdf] = useState(false)
   const sizeChartRef = useRef<HTMLDivElement>(null)
   const evolutionChartRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (id) loadTask(id)
+    if (id) {
+      loadTask(id)
+      loadReportVersions(id)
+    }
   }, [id])
 
-  if (!currentResult) {
+  useEffect(() => {
+    if (activeReportVersion?.resultId) {
+      loadResultById(activeReportVersion.resultId)
+    } else {
+      clearSelectedVersionResult()
+    }
+  }, [activeReportVersion?.resultId])
+
+  useEffect(() => {
+    return () => {
+      clearSelectedVersionResult()
+    }
+  }, [])
+
+  const selectedVersionId = searchParams.get('version')
+  const activeReportVersion: ReportVersion | undefined = useMemo(() => {
+    if (!selectedVersionId) return undefined
+    return reportVersions.find((rv) => rv.id === selectedVersionId)
+  }, [reportVersions, selectedVersionId])
+
+  const displayResult = selectedVersionResult ?? currentResult
+
+  const reportBadge: { version: number; trigger: ReportVersionTrigger; fileName: string } | null = useMemo(() => {
+    if (activeReportVersion) {
+      return {
+        version: activeReportVersion.version,
+        trigger: activeReportVersion.trigger,
+        fileName: activeReportVersion.fileName,
+      }
+    }
+    if (reportVersions.length > 0) {
+      const latest = reportVersions[reportVersions.length - 1]
+      return { version: latest.version, trigger: latest.trigger, fileName: latest.fileName }
+    }
+    return null
+  }, [activeReportVersion, reportVersions])
+
+  if (!displayResult) {
     return (
       <div className="flex items-center justify-center h-[60vh]">
         <p style={{ color: 'var(--text-secondary)' }}>暂无结果数据</p>
@@ -38,7 +92,7 @@ export default function Results() {
     grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
     xAxis: {
       type: 'category',
-      data: currentResult.sizeDistribution.map((d) => d.range),
+      data: displayResult.sizeDistribution.map((d) => d.range),
       axisLine: { lineStyle: { color: '#2D3F5F' } },
       axisLabel: { color: '#94A3B8' },
     },
@@ -51,7 +105,7 @@ export default function Results() {
     series: [
       {
         type: 'bar',
-        data: currentResult.sizeDistribution.map((d) => d.frequency),
+        data: displayResult.sizeDistribution.map((d) => d.frequency),
         itemStyle: {
           color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: '#3B82F6' },
@@ -81,7 +135,7 @@ export default function Results() {
     grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
     xAxis: {
       type: 'category',
-      data: currentResult.crystalFormEvolution.map((d) => String(d.time)),
+      data: displayResult.crystalFormEvolution.map((d) => String(d.time)),
       axisLine: { lineStyle: { color: '#2D3F5F' } },
       axisLabel: { color: '#94A3B8' },
     },
@@ -96,7 +150,7 @@ export default function Results() {
         name: 'α型',
         type: 'line',
         smooth: true,
-        data: currentResult.crystalFormEvolution.map((d) => d.alpha),
+        data: displayResult.crystalFormEvolution.map((d) => d.alpha),
         lineStyle: { color: '#3B82F6' },
         itemStyle: { color: '#3B82F6' },
         areaStyle: { color: 'rgba(59,130,246,0.15)' },
@@ -105,7 +159,7 @@ export default function Results() {
         name: 'β型',
         type: 'line',
         smooth: true,
-        data: currentResult.crystalFormEvolution.map((d) => d.beta),
+        data: displayResult.crystalFormEvolution.map((d) => d.beta),
         lineStyle: { color: '#F59E0B' },
         itemStyle: { color: '#F59E0B' },
         areaStyle: { color: 'rgba(245,158,11,0.15)' },
@@ -114,7 +168,7 @@ export default function Results() {
         name: 'γ型',
         type: 'line',
         smooth: true,
-        data: currentResult.crystalFormEvolution.map((d) => d.gamma),
+        data: displayResult.crystalFormEvolution.map((d) => d.gamma),
         lineStyle: { color: '#8B5CF6' },
         itemStyle: { color: '#8B5CF6' },
         areaStyle: { color: 'rgba(139,92,246,0.15)' },
@@ -122,7 +176,7 @@ export default function Results() {
     ],
   }
 
-  const { yieldReport } = currentResult
+  const { yieldReport } = displayResult
 
   const getEfficiencyColor = (val: number) => {
     if (val >= 90) return 'var(--accent-green)'
@@ -164,7 +218,7 @@ export default function Results() {
   }
 
   const handleGeneratePdf = async () => {
-    if (!currentTask || !currentResult) return
+    if (!currentTask || !displayResult) return
 
     setGeneratingPdf(true)
     try {
@@ -201,16 +255,17 @@ export default function Results() {
         createdAt: formatDate(currentTask.createdAt),
         parameters,
         results: {
-          crystalFormPurity: currentResult.crystalFormPurity,
+          crystalFormPurity: displayResult.crystalFormPurity,
           yieldPrediction: yieldReport.actualYield,
           theoreticalYield: yieldReport.theoreticalYield,
           efficiency: yieldReport.efficiency,
           dominantForm: getDominantForm(yieldReport.purityByForm),
           purityByForm,
-          sizeDistribution: currentResult.sizeDistribution,
-          crystalFormEvolution: currentResult.crystalFormEvolution,
+          sizeDistribution: displayResult.sizeDistribution,
+          crystalFormEvolution: displayResult.crystalFormEvolution,
         },
         warnings,
+        reportVersion: reportBadge || undefined,
       }
 
       const sizeChartElement = sizeChartRef.current?.querySelector('canvas')
@@ -227,7 +282,8 @@ export default function Results() {
       )
 
       const taskName = currentTask.name.replace(/\s+/g, '_')
-      downloadPDF(blob, `${taskName}_模拟报告.pdf`)
+      const versionSuffix = reportBadge ? `_V${reportBadge.version}_${reportBadge.fileName}` : ''
+      downloadPDF(blob, `${taskName}${versionSuffix}.pdf`)
     } catch (error) {
       console.error('PDF generation failed:', error)
       alert('PDF生成失败，请重试')
@@ -240,9 +296,24 @@ export default function Results() {
     <div className="animate-fade-in space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {currentTask?.name ?? '任务结果'}
-          </h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
+              {currentTask?.name ?? '任务结果'}
+            </h1>
+            {reportBadge && (
+              <span
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold"
+                style={{
+                  background: `color-mix(in srgb, ${REPORT_TRIGGER_COLORS[reportBadge.trigger]} 18%, transparent)`,
+                  color: REPORT_TRIGGER_COLORS[reportBadge.trigger],
+                  border: `1px solid color-mix(in srgb, ${REPORT_TRIGGER_COLORS[reportBadge.trigger]} 40%, transparent)`,
+                }}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                V{reportBadge.version} · {REPORT_TRIGGER_LABELS[reportBadge.trigger]}
+              </span>
+            )}
+          </div>
           <Link
             to={`/tasks/${id}`}
             className="text-sm mt-1 inline-block"
@@ -268,7 +339,7 @@ export default function Results() {
           ) : (
             <>
               <Download size={16} />
-              下载PDF
+              {reportBadge ? `下载V${reportBadge.version}PDF` : '下载PDF'}
             </>
           )}
         </button>
@@ -322,7 +393,7 @@ export default function Results() {
             { label: '理论收率', value: yieldReport.theoreticalYield.toFixed(1) + '%', color: 'var(--accent-blue)' },
             { label: '实际收率', value: yieldReport.actualYield.toFixed(1) + '%', color: 'var(--accent-blue)' },
             { label: '收率效率', value: yieldReport.efficiency.toFixed(1) + '%', color: getEfficiencyColor(yieldReport.efficiency) },
-            { label: '晶型纯度', value: currentResult.crystalFormPurity.toFixed(1) + '%', color: getEfficiencyColor(currentResult.crystalFormPurity) },
+            { label: '晶型纯度', value: displayResult.crystalFormPurity.toFixed(1) + '%', color: getEfficiencyColor(displayResult.crystalFormPurity) },
           ].map((card) => (
             <div
               key={card.label}

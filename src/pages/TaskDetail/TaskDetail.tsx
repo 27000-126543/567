@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useCrystalStore } from '@/stores'
 import EChartsWrapper from '@/components/common/EChartsWrapper'
 import * as echarts from 'echarts'
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, WARNING_TYPE_LABELS } from '@/types'
 import type { TaskStatus, ScaleUpPushRecord, ReviewSnapshot, ReportVersion, ReportVersionTrigger, ScaleUpParameterPackage } from '@/types'
-import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw, FileText, UploadCloud, GitBranch, Download, ChevronDown, ChevronUp, Layers, Package } from 'lucide-react'
+import { Clock, Settings, AlertTriangle, FileCheck, Play, ChevronRight, CheckCircle, XCircle, RotateCcw, FileText, UploadCloud, GitBranch, Download, ChevronDown, ChevronUp, Layers, Package, Loader2 } from 'lucide-react'
 
 const STATUS_FLOW: TaskStatus[] = [
   'pending_validation',
@@ -67,7 +67,7 @@ export default function TaskDetail() {
     currentTask, currentParams, currentMonitoring, currentResult, currentWarnings,
     currentAdjustments, currentApprovals, loadTask, adjustParameters, runSimulation,
     submitForApproval, approveTask, currentUser, scaleUpRecords, loadScaleUpRecords,
-    reviewSnapshots, reportVersions, loadReportVersions,
+    reviewSnapshots, reportVersions, loadReportVersions, pushToScaleUp,
   } = useCrystalStore()
 
   const [coolingRate, setCoolingRate] = useState(currentParams?.coolingRate ?? 0)
@@ -79,20 +79,40 @@ export default function TaskDetail() {
   const [isHighlighted, setIsHighlighted] = useState(false)
   const [expandedSnapshot, setExpandedSnapshot] = useState<string | null>(null)
   const [showReportVersions, setShowReportVersions] = useState(false)
+  const [selectedScaleUpVersionId, setSelectedScaleUpVersionId] = useState<string>('')
+  const [scaleUpBatchSize, setScaleUpBatchSize] = useState<string>('500 L')
+  const [scaleUpTargetLine, setScaleUpTargetLine] = useState<string>('A-结晶车间-1线')
+  const [isPushingScaleUp, setIsPushingScaleUp] = useState(false)
   const adjustSectionRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (id) {
       loadTask(id)
       loadScaleUpRecords()
+      loadReportVersions(id)
     }
   }, [id])
 
   useEffect(() => {
-    if (id) {
-      loadReportVersions(id)
+    if (reportVersions.length > 0 && !selectedScaleUpVersionId) {
+      const latest = [...reportVersions].sort((a, b) => b.version - a.version)[0]
+      if (latest) setSelectedScaleUpVersionId(latest.id)
     }
-  }, [id])
+  }, [reportVersions])
+
+  const selectedScaleUpVersion: ReportVersion | undefined = useMemo(() => {
+    return reportVersions.find((rv) => rv.id === selectedScaleUpVersionId)
+  }, [reportVersions, selectedScaleUpVersionId])
+
+  const handleManualPushToScaleUp = async () => {
+    if (!id || !selectedScaleUpVersionId) return
+    setIsPushingScaleUp(true)
+    try {
+      await pushToScaleUp(id, scaleUpBatchSize, scaleUpTargetLine, '手动推送版本V' + (selectedScaleUpVersion?.version ?? '') + '至放大生产', selectedScaleUpVersionId)
+    } finally {
+      setIsPushingScaleUp(false)
+    }
+  }
 
   useEffect(() => {
     if (currentParams) {
@@ -773,6 +793,94 @@ export default function TaskDetail() {
                     </div>
                   </div>
                 )}
+                {snapshot.beforeResult && snapshot.afterResult && (
+                  <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
+                    <p className="text-xs font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>晶型演化曲线对比</p>
+                    <div style={{ height: '220px', width: '100%' }}>
+                      <EChartsWrapper
+                        option={{
+                          backgroundColor: 'transparent',
+                          tooltip: { trigger: 'axis' },
+                          legend: {
+                            data: ['调整前-α型', '调整前-β型', '调整前-γ型', '调整后-α型', '调整后-β型', '调整后-γ型'],
+                            textStyle: { color: 'var(--text-secondary)', fontSize: 10 },
+                            top: 0,
+                            right: 0,
+                          },
+                          grid: { left: 40, right: 10, top: 30, bottom: 25 },
+                          xAxis: {
+                            type: 'category',
+                            data: snapshot.afterResult.crystalFormEvolution.map(e => `${e.time}min`),
+                            axisLine: { lineStyle: { color: 'var(--border-color)' } },
+                            axisLabel: { color: 'var(--text-muted)', fontSize: 9 },
+                          },
+                          yAxis: {
+                            type: 'value',
+                            min: 0, max: 100,
+                            axisLine: { lineStyle: { color: 'var(--border-color)' } },
+                            axisLabel: { color: 'var(--text-muted)', fontSize: 9 },
+                            splitLine: { lineStyle: { color: 'var(--border-color)', opacity: 0.3 } },
+                          },
+                          series: [
+                            {
+                              name: '调整前-α型', type: 'line', smooth: true,
+                              data: snapshot.beforeResult.crystalFormEvolution.map(e => e.alpha),
+                              lineStyle: { color: '#ef4444', width: 2, type: 'dashed' },
+                              itemStyle: { color: '#ef4444' },
+                              symbol: 'none',
+                            },
+                            {
+                              name: '调整前-β型', type: 'line', smooth: true,
+                              data: snapshot.beforeResult.crystalFormEvolution.map(e => e.beta),
+                              lineStyle: { color: '#f59e0b', width: 2, type: 'dashed' },
+                              itemStyle: { color: '#f59e0b' },
+                              symbol: 'none',
+                            },
+                            {
+                              name: '调整前-γ型', type: 'line', smooth: true,
+                              data: snapshot.beforeResult.crystalFormEvolution.map(e => e.gamma),
+                              lineStyle: { color: '#8b5cf6', width: 2, type: 'dashed' },
+                              itemStyle: { color: '#8b5cf6' },
+                              symbol: 'none',
+                            },
+                            {
+                              name: '调整后-α型', type: 'line', smooth: true,
+                              data: snapshot.afterResult.crystalFormEvolution.map(e => e.alpha),
+                              lineStyle: { color: '#10b981', width: 2 },
+                              itemStyle: { color: '#10b981' },
+                              symbol: 'none',
+                            },
+                            {
+                              name: '调整后-β型', type: 'line', smooth: true,
+                              data: snapshot.afterResult.crystalFormEvolution.map(e => e.beta),
+                              lineStyle: { color: '#06b6d4', width: 2 },
+                              itemStyle: { color: '#06b6d4' },
+                              symbol: 'none',
+                            },
+                            {
+                              name: '调整后-γ型', type: 'line', smooth: true,
+                              data: snapshot.afterResult.crystalFormEvolution.map(e => e.gamma),
+                              lineStyle: { color: '#f472b6', width: 2 },
+                              itemStyle: { color: '#f472b6' },
+                              symbol: 'none',
+                            },
+                          ],
+                        }}
+                        height="220px"
+                      />
+                    </div>
+                    <div className="flex justify-center gap-3 mt-1">
+                      <div className="flex items-center gap-1 text-xs">
+                        <span className="inline-block w-4 h-px" style={{ background: 'repeating-linear-gradient(to right, #ef4444 0, #ef4444 3px, transparent 3px, transparent 6px)' }} />
+                        <span style={{ color: 'var(--text-muted)' }}>虚线=调整前</span>
+                      </div>
+                      <div className="flex items-center gap-1 text-xs">
+                        <span className="inline-block w-4 h-px" style={{ background: '#10b981' }} />
+                        <span style={{ color: 'var(--text-muted)' }}>实线=调整后</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -894,12 +1002,12 @@ export default function TaskDetail() {
               </div>
             </div>
             <Link
-              to={`/tasks/${id}/results`}
+              to={`/tasks/${id}/results?version=${rv.id}`}
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium"
               style={{ background: 'var(--bg-secondary)', color: 'var(--accent-blue)', border: '1px solid var(--border-color)' }}
             >
               <Download className="w-3.5 h-3.5" />
-              下载
+              下载V{rv.version}
             </Link>
           </div>
         ))}
@@ -908,22 +1016,137 @@ export default function TaskDetail() {
   </div>
 )}
 
-          {currentTask.status === 'approved' && (
+          {(currentTask.status === 'completed' || currentTask.status === 'approved' ||
+            currentTask.status === 'pending_researcher_approval' ||
+            currentTask.status === 'pending_manager_approval') && currentResult && (
             <div className="rounded-xl p-4 border" style={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)' }}>
               <h3 className="text-sm font-semibold mb-4 flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                 <UploadCloud className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} />
-                批量放大系统推送记录
+                批量放大系统推送
               </h3>
+
+              {reportVersions.length > 0 && (
+                <div
+                  className="mb-4 p-3 rounded-lg border"
+                  style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-color)' }}
+                >
+                  <p className="text-xs font-medium mb-2 flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                    <Layers className="w-3.5 h-3.5" />
+                    选择报告版本推送至放大生产
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                    <div className="md:col-span-5">
+                      <label className="text-xs mb-1 block" style={{ color: 'var(--text-secondary)' }}>报告版本</label>
+                      <select
+                        value={selectedScaleUpVersionId}
+                        onChange={(e) => setSelectedScaleUpVersionId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg text-sm border"
+                        style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                      >
+                        {reportVersions.map((rv) => {
+                          const label = `V${rv.version} - ${REPORT_TRIGGER_LABELS[rv.trigger]} (${formatTime(rv.generatedAt)})`
+                          const isPushed = taskScaleUpRecords.some(r => r.resultVersionId === rv.id)
+                          return (
+                            <option key={rv.id} value={rv.id}>
+                              {label}{isPushed ? ' · 已推送' : ''}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="text-xs mb-1 block" style={{ color: 'var(--text-secondary)' }}>目标批量</label>
+                      <select
+                        value={scaleUpBatchSize}
+                        onChange={(e) => setScaleUpBatchSize(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg text-sm border"
+                        style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                      >
+                        <option value="100 L">100 L（小试）</option>
+                        <option value="500 L">500 L（中试）</option>
+                        <option value="1000 L">1000 L（放大）</option>
+                        <option value="5000 L">5000 L（生产）</option>
+                      </select>
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="text-xs mb-1 block" style={{ color: 'var(--text-secondary)' }}>目标产线</label>
+                      <select
+                        value={scaleUpTargetLine}
+                        onChange={(e) => setScaleUpTargetLine(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg text-sm border"
+                        style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border-color)', color: 'var(--text-primary)' }}
+                      >
+                        <option value="A-结晶车间-1线">A-结晶车间-1线</option>
+                        <option value="A-结晶车间-2线">A-结晶车间-2线</option>
+                        <option value="B-原料药产线">B-原料药产线</option>
+                        <option value="C-固体制剂产线">C-固体制剂产线</option>
+                      </select>
+                    </div>
+                    <div className="md:col-span-1">
+                      <button
+                        onClick={handleManualPushToScaleUp}
+                        disabled={!selectedScaleUpVersionId || isPushingScaleUp}
+                        className="w-full px-3 py-2 rounded-lg text-xs font-medium text-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+                        style={{ background: 'var(--accent-blue)' }}
+                      >
+                        {isPushingScaleUp ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            推送中
+                          </>
+                        ) : (
+                          <>
+                            <UploadCloud className="w-3.5 h-3.5" />
+                            推送
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  {selectedScaleUpVersion && (
+                    <div className="mt-2 pt-2 border-t flex items-center justify-between text-xs" style={{ borderColor: 'var(--border-color)' }}>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="px-1.5 py-0.5 rounded text-xs font-semibold"
+                          style={{
+                            background: `color-mix(in srgb, ${REPORT_TRIGGER_COLORS[selectedScaleUpVersion.trigger]} 15%, transparent)`,
+                            color: REPORT_TRIGGER_COLORS[selectedScaleUpVersion.trigger],
+                          }}
+                        >
+                          {REPORT_TRIGGER_LABELS[selectedScaleUpVersion.trigger]}
+                        </span>
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          生成人 {selectedScaleUpVersion.generatedBy} · {formatTime(selectedScaleUpVersion.generatedAt)}
+                        </span>
+                      </div>
+                      <Link
+                        to={`/tasks/${id}/results?version=${selectedScaleUpVersion.id}`}
+                        className="flex items-center gap-1"
+                        style={{ color: 'var(--accent-blue)' }}
+                      >
+                        <FileText className="w-3 h-3" />
+                        预览报告
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {taskScaleUpRecords.length === 0 ? (
                 <div className="text-center py-6">
                   <UploadCloud className="w-10 h-10 mx-auto mb-2 opacity-30" style={{ color: 'var(--text-secondary)' }} />
                   <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    审批完成后将自动推送至批量放大参数生成系统
+                    选择上方版本后可手动推送至批量放大参数生成系统
                   </p>
+                  {currentTask.status !== 'approved' && (
+                    <p className="text-xs mt-1" style={{ color: 'var(--accent-amber)' }}>
+                      提示：审批通过后将自动推送最新版本至放大生产系统
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {taskScaleUpRecords.map((record) => (
+                  {taskScaleUpRecords.slice().reverse().map((record) => (
                     <div
                       key={record.id}
                       className="p-4 rounded-lg border"
